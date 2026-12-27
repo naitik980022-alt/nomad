@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nomad — Headless browser for AI agents. No UI. Just internet.</title>
+<meta name="description" content="Nomad is the open-source headless browser built for AI agents, not eyeballs. Boots in around 31 ms, renders zero pixels, and hands agents clean pages over CDP, MCP and a CLI.">
+<meta property="og:title" content="Nomad — the headless browser for AI agents">
+<meta property="og:description" content="Agents don't need windows, tabs or toolbars. They need the web, fast. Nomad boots in ~31 ms and skips the interface entirely.">
+<meta property="og:type" content="website">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="index.html" aria-label="Nomad home">
+      <img class="mark" src="assets/mark.svg" alt="" width="34" height="34">
+      <span>nomad<span class="dot">.</span></span>
+    </a>
+    <nav class="mainnav" aria-label="Main">
+      <a href="product.html">Product</a>
+      <a href="#how">How it works</a>
+      <a href="#opensource">Open source</a>
+      <a href="docs.html">Docs</a>
+    </nav>
+    <div class="top-actions">
+      <a class="star-btn" href="https://github.com/nomad-browser/nomad" target="_blank" rel="noopener">
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 .3a7.7 7.7 0 0 0-2.4 15c.4.1.5-.2.5-.4v-1.4c-2.1.5-2.6-1-2.6-1-.3-.9-.9-1.1-.9-1.1-.7-.5.1-.5.1-.5.8.1 1.2.8 1.2.8.7 1.2 1.8.9 2.2.7.1-.5.3-.9.5-1.1-1.7-.2-3.5-.8-3.5-3.7 0-.8.3-1.5.8-2-.1-.2-.4-1 .1-2.1 0 0 .7-.2 2.2.8a7.6 7.6 0 0 1 4 0c1.5-1 2.2-.8 2.2-.8.5 1.1.2 1.9.1 2.1.5.5.8 1.2.8 2 0 2.9-1.8 3.5-3.5 3.7.3.2.5.7.5 1.4V15c0 .2.1.5.5.4A7.7 7.7 0 0 0 8 .3Z"/></svg>
+        Star on GitHub
+      </a>
+      <a class="btn btn-primary btn-sm" href="docs.html#installation">Get Nomad</a>
+      <button class="nav-toggle" aria-expanded="false" aria-label="Toggle navigation">Menu</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <!-- ============ HERO ============ -->
+  <div class="hero">
+    <div class="wrap">
+      <span class="eyebrow"><span class="pulse"></span> Open-source headless browser for AI agents</span>
+      <h1>Browsers were built for humans.<br><span class="accent">Nomad isn't.</span></h1>
+      <p class="sub">Agents don't need windows, tabs, toolbars — or pixels they'll never look at.
+        They need <strong>the web, fast</strong>. Nomad boots in <strong>around 31&nbsp;ms</strong>,
+        strips away the entire interface, and hands your agent clean, readable pages over CDP, MCP and a CLI.</p>
+      <div class="hero-ctas">
+        <a class="btn btn-ember" href="docs.html#installation">Start wandering — it's free</a>
+        <a class="btn btn-ghost" href="docs.html">Read the docs</a>
+      </div>
+      <p class="hero-note">No account · No telemetry · <code>npm i -g nomad-browser</code></p>
+
+      <div class="terminal" aria-label="Nomad terminal demo">
+        <div class="terminal-head">
+          <span class="tdot" style="background:#E4572E"></span>
+          <span class="tdot" style="background:#E8B34B"></span>
+          <span class="tdot" style="background:#7BC47F"></span>
+          <span class="tlabel">nomad — no tabs were harmed</span>
+          <span class="badge">0 pixels rendered</span>
+        </div>
+        <pre><span class="term-line" style="animation-delay:.1s"><span class="t-cmd">$ nomad fetch https://example.com --dump markdown</span></span>
+<span class="term-line" style="animation-delay:.45s"><span class="t-dim">nomad: 200 https://example.com/ — "Example Domain" · 76ms total</span></span>
+<span class="term-line" style="animation-delay:.8s"><span class="t-ember"># Example Domain</span></span>
+<span class="term-line" style="animation-delay:1.05s">This domain is for use in documentation examples…</span>
+<span class="term-line" style="animation-delay:1.4s"><span class="t-ok">✓ parsed · scripts run · nav, footer &amp; trackers stripped</span></span>
+<span class="term-line" style="animation-delay:1.7s"><span class="t-cmd">$ nomad bench</span>  <span class="t-dim">→ boot + parse ≈ 1 ms in-process · ~31 ms warm CLI</span> <span class="cursor"></span></span></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- stats -->
+  <div class="wrap" style="padding-top:56px; padding-bottom:8px;">
+    <div class="hero-stats">
+      <div class="stat"><div class="num">~<span data-count="31">31</span><span class="unit">ms</span></div><div class="lbl">Warm boot to parsed page</div></div>
+      <div class="stat"><div class="num"><span data-count="0">0</span></div><div class="lbl">Pixels rendered, ever</div></div>
+      <div class="stat"><div class="num">~<span data-count="1">1</span><span class="unit">ms</span></div><div class="lbl">In-process boot + parse</div></div>
+      <div class="stat"><div class="num">CDP<span class="unit">+</span>MCP</div><div class="lbl">Two protocols, one binary</div></div>
+    </div>
+  </div>
+
+  <div class="marquee" aria-hidden="true">
+    <div class="marquee-track">
+      <span>Playwright <b>•</b></span><span>Puppeteer <b>•</b></span><span>Chrome DevTools Protocol <b>•</b></span><span>Model Context Protocol <b>•</b></span><span>CLI <b>•</b></span><span>REST API <b>•</b></span><span>Python <b>•</b></span><span>Node.js <b>•</b></span><span>Docker <b>•</b></span><span>Zero dependencies <b>•</b></span>
+      <span>Playwright <b>•</b></span><span>Puppeteer <b>•</b></span><span>Chrome DevTools Protocol <b>•</b></span><span>Model Context Protocol <b>•</b></span><span>CLI <b>•</b></span><span>REST API <b>•</b></span><span>Python <b>•</b></span><span>Node.js <b>•</b></span><span>Docker <b>•</b></span><span>Zero dependencies <b>•</b></span>
+    </div>
+  </div>
+
+  <!-- ============ PROBLEM ============ -->
+  <section id="problem">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="sec-label">01 — The problem</p>
+        <h2>Chrome is the bottleneck.</h2>
+        <p class="lede">It was built to paint interfaces for one human at a time — not for software running thousands of sessions at once. That mismatch shows up as cost, latency, and flaky agent runs.</p>
+      </div>
+      <div class="card-grid grid-4">
+        <div class="card reveal"><div class="idx">01</div><h3>Heavy at scale</h3><p>Every Chrome instance drags in a full browser process — GPU, codecs, fonts, extensions. Run thousands and your bill climbs fast, all for features no agent ever touches.</p></div>
+        <div class="card reveal"><div class="idx">02</div><h3>Slow to start</h3><p>Cold starts burn whole seconds before the first page even loads. Multiply that across every task in an agent pipeline and throughput grinds to a crawl.</p></div>
+        <div class="card reveal"><div class="idx">03</div><h3>The UI tax</h3><p>Layout, paint, rasterisation, screenshots your agent never reads. Machines pay for pixels — then pay again to OCR or describe what they painted.</p></div>
+        <div class="card reveal"><div class="idx">04</div><h3>State bleeds</h3><p>Cookies, logins and caches carry over between runs. Data leaks across tasks and results become impossible to reproduce.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ REDEFINED ============ -->
+  <section id="redefined" class="hairline-top" style="padding-top:84px;">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="sec-label">02 — The redefinition</p>
+        <h2>A browser, minus the browser.</h2>
+        <p class="lede">Nomad keeps only what machines need: fetch, parse, run the page's JavaScript, and hand back clean content. Faster, cheaper, and safer than Chrome — with none of the rewrites.</p>
+      </div>
+      <div class="card-grid grid-4">
+        <div class="card reveal"><div class="big-metric">~31<span class="unit">ms</span></div><h3>Boot on demand</h3><p>A warm <span class="mono">nomad fetch</span> goes from invocation to parsed page in around thirty milliseconds — not seconds. In-process, boot + parse is a ~1&nbsp;ms affair.</p></div>
+        <div class="card reveal"><div class="big-metric">0<span class="unit">px</span></div><h3>Zero interface</h3><p>No windows, no tabs, no rendering pipeline, no pixels. Nomad returns markdown, text, links and DOM — the formats agents actually reason over.</p></div>
+        <div class="card reveal"><div class="big-metric">100<span class="unit">%</span></div><h3>Clean every time</h3><p>Every session is a fresh sandbox: its own cookies, storage and state. Nothing shared, nothing leaked, runs fully reproducible.</p></div>
+        <div class="card reveal"><div class="big-metric">CDP<span class="unit">·MCP</span></div><h3>Keep your stack</h3><p>Playwright &amp; Puppeteer over CDP, agent-native tools over MCP, plus a CLI and HTTP API. Point your existing code at Nomad and go.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ HOW ============ -->
+  <section id="how" class="hairline-top">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="sec-label">03 — How it works</p>
+        <h2>From zero to a browser in one call.</h2>
+        <p class="lede">Keep the Playwright or Puppeteer code you already have. Or skip the browser-shaped API entirely and fetch markdown like it's 2026.</p>
+      </div>
+
+      <div class="tabs-shell reveal" data-tabs>
+        <div class="tabs-bar" role="tablist" aria-label="Code examples">
+          <button class="tab-btn active" data-tab="cli" role="tab" aria-selected="true">CLI</button>
+          <button class="tab-btn" data-tab="js" role="tab" aria-selected="false">JavaScript</button>
+          <button class="tab-btn" data-tab="playwright" role="tab" aria-selected="false">Playwright</button>
+          <button class="tab-btn" data-tab="python" role="tab" aria-selected="false">Python</button>
+        </div>
+        <div class="tabpanel active" data-panel="cli">
+          <div class="codeblock"><button class="copy-btn" aria-label="Copy CLI example">Copy</button><pre><code><span class="cm"># Markdown, text, links or raw HTML — with timing on stderr</span>
+<span class="fn">$</span> nomad fetch https://example.com --dump markdown
+<span class="fn">$</span> nomad fetch https://news.site/story --dump text -o story.txt
+<span class="fn">$</span> nomad fetch https://docs.site --selector article --dump text
+<span class="fn">$</span> nomad fetch https://app.site --eval <span class="str">"document.title"</span>
+
+<span class="cm"># Then measure it yourself</span>
+<span class="fn">$</span> nomad bench</code></pre></div>
+        </div>
+        <div class="tabpanel" data-panel="js">
+          <div class="codeblock"><button class="copy-btn" aria-label="Copy JavaScript example">Copy</button><pre><code><span class="kw">import</span> { Browser } <span class="kw">from</span> <span class="str">'nomad-browser'</span>;
+
+<span class="kw">const</span> browser = <span class="kw">new</span> <span class="fn">Browser</span>();
+<span class="kw">const</span> page = <span class="kw">await</span> browser.<span class="fn">newPage</span>();
+<span class="kw">await</span> page.<span class="fn">goto</span>(<span class="str">'https://example.com'</span>);
+
+console.<span class="fn">log</span>(page.<span class="fn">title</span>());       <span class="cm">// "Example Domain"</span>
+console.<span class="fn">log</span>(page.<span class="fn">markdown</span>());    <span class="cm">// clean, content-first markdown</span>
+console.<span class="fn">log</span>(page.<span class="fn">links</span>());       <span class="cm">// [{ text, href }]</span>
+<span class="kw">await</span> page.<span class="fn">click</span>(<span class="str">'a[href="/target"]'</span>);
+<span class="kw">await</span> page.<span class="fn">fill</span>(<span class="str">'#name'</span>, <span class="str">'ada'</span>);
+<span class="kw">const</span> h = <span class="kw">await</span> page.<span class="fn">evaluate</span>(<span class="str">"document.querySelector('h1').textContent"</span>);
+
+<span class="kw">await</span> browser.<span class="fn">close</span>();            <span class="cm">// state discarded, every time</span></code></pre></div>
+        </div>
+        <div class="tabpanel" data-panel="playwright">
+          <div class="codeblock"><button class="copy-btn" aria-label="Copy Playwright example">Copy</button><pre><code><span class="cm"># nomad serve --port 9222   ← start Nomad first</span>
+<span class="kw">import</span> { chromium } <span class="kw">from</span> <span class="str">'playwright'</span>;
+
+<span class="kw">const</span> browser = <span class="kw">await</span> chromium.<span class="fn">connectOverCDP</span>(<span class="str">'http://127.0.0.1:9222'</span>);
+<span class="kw">const</span> context = browser.<span class="fn">contexts</span>()[<span class="str">0</span>] || <span class="kw">await</span> browser.<span class="fn">newContext</span>();
+<span class="kw">const</span> page = <span class="kw">await</span> context.<span class="fn">newPage</span>();
+
+<span class="kw">await</span> page.<span class="fn">goto</span>(<span class="str">'https://example.com'</span>);
+console.<span class="fn">log</span>(<span class="kw">await</span> page.<span class="fn">title</span>());   <span class="cm">// existing scripts, zero rewrites</span>
+
+<span class="kw">await</span> browser.<span class="fn">close</span>();</code></pre></div>
+        </div>
+        <div class="tabpanel" data-panel="python">
+          <div class="codeblock"><button class="copy-btn" aria-label="Copy Python example">Copy</button><pre><code><span class="cm"># Zero pip installs: shell out to the CLI, or hit the HTTP API</span>
+<span class="kw">import</span> subprocess
+
+md = subprocess.<span class="fn">run</span>(
+    [<span class="str">"nomad"</span>, <span class="str">"fetch"</span>, <span class="str">"https://example.com"</span>, <span class="str">"--dump"</span>, <span class="str">"markdown"</span>, <span class="str">"-q"</span>],
+    capture_output=<span class="kw">True</span>, text=<span class="kw">True</span>, check=<span class="kw">True</span>,
+).stdout
+<span class="fn">print</span>(md)</code></pre></div>
+        </div>
+      </div>
+
+      <div class="steps reveal">
+        <div class="step"><span class="num">01</span><h3>Connect</h3><p>One command starts an isolated session in milliseconds. No servers to babysit, no browser binary to download, no account.</p></div>
+        <div class="step"><span class="num">02</span><h3>Drive</h3><p>Navigate, click, fill, evaluate and extract — via CDP, MCP, the HTTP API, the CLI, or the library. No rewrites.</p></div>
+        <div class="step"><span class="num">03</span><h3>Scale</h3><p>Run thousands of sessions in parallel on one modest machine. Each is a clean sandbox that vanishes when the job is done.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ BENCH ============ -->
+  <section id="bench" class="hairline-top">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="sec-label">04 — Speed, honestly</p>
+        <h2>~31 ms to a parsed page.</h2>
+        <p class="lede">That's a warm <span class="mono">nomad fetch</span> — process start to agent-readable page. In a long-lived process it's faster still. And the network? Billed to the network, never hidden inside our number.</p>
+      </div>
+
+      <div class="bench-panel reveal">
+        <div class="bar-row">
+          <div class="bar-name">Nomad library<small>in-process boot + parse</small></div>
+          <div class="bar-track"><div class="bar-fill nomad" data-width="1.5%"></div></div>
+          <div class="bar-val">≈ 1 ms</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-name">Nomad CLI<small>warm invocation → parsed page</small></div>
+          <div class="bar-track"><div class="bar-fill nomad" data-width="2.5%"></div></div>
+          <div class="bar-val">~31 ms</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-name">Obscura<small>published session start</small></div>
+          <div class="bar-track"><div class="bar-fill obs" data-width="4%"></div></div>
+          <div class="bar-val">&lt; 50 ms</div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-name">Headless Chrome<small>cold start, typ. 1–2 s</small></div>
+          <div class="bar-track"><div class="bar-fill chrome" data-width="100%"></div></div>
+          <div class="bar-val">~2,000 ms</div>
+        </div>
+
+        <div class="live-bench">
+          <button class="btn btn-primary btn-sm" id="run-bench" type="button">Run a live bench in your browser</button>
+          <p class="live-result" id="live-bench-result" style="margin:0;">Parse a ~200-node page, right here, right now — no server involved.</p>
+        </div>
+        <p class="fineprint">Methodology: headline figure is a warm CLI invocation (Node 22, median of 12, local fixture, Apple Silicon — <span class="mono">nomad bench</span> and the docs show the full protocol; a comparable Bun run measured ~16 ms, and in-process <span class="mono">new Browser()</span> + parse measured ~1 ms). Bars are linear scale — Nomad's bar really is that small sliver. Chrome cold-start is a typical 1–2 s before first load. Obscura bar uses its published &lt;50&nbsp;ms session-start figure. Network latency is always reported separately.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ COMPARISON ============ -->
+  <section id="compare" class="hairline-top" style="padding-top:84px;">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="sec-label">05 — Compared fairly</p>
+        <h2>Nomad vs. the field.</h2>
+        <p class="lede">Inspired by Obscura, built independently. Here's where each browser earns its keep — including where Nomad deliberately gives things up.</p>
+      </div>
+      <div class="table-shell reveal">
+        <table>
+          <thead><tr><th style="width:26%">Capability</th><th>Nomad</th><th>Obscura</th><th>Headless Chrome</th></tr></thead>
+          <tbody>
+            <tr><td>Session boot</td><td class="us">~31 ms warm CLI · ~1 ms in-process</td><td>&lt; 50 ms (published)</td><td>~1–2 s cold start</td></tr>
+            <tr><td>Interface rendered</td><td class="us">None — zero pixels, by design</td><td>Native rendering available</td><td>Full UI pipeline</td></tr>
+            <tr><td>Agent output formats</td><td class="us">Markdown · text · links · HTML · JSON</td><td>DOM / CDP surfaces</td><td>DOM (you extract)</td></tr>
+            <tr><td>MCP server built in</td><td class="us"><span class="yes">Yes — 9 browser tools</span></td><td><span class="yes">Yes</span></td><td><span class="no">No</span></td></tr>
+            <tr><td>Playwright / Puppeteer</td><td class="us"><span class="partial">CDP subset — goto, evaluate, DOM</span></td><td><span class="yes">Yes (CDP)</span></td><td><span class="yes">Native</span></td></tr>
+            <tr><td>JavaScript engine</td><td class="us"><span class="partial">VM sandbox subset</span></td><td>V8 (full)</td><td>V8 (full)</td></tr>
+            <tr><td>Screenshots / PDF</td><td class="us"><span class="no">Not rasterised — on purpose</span></td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td></tr>
+            <tr><td>Session isolation</td><td class="us"><span class="yes">Fresh sandbox per session</span></td><td><span class="yes">Yes</span></td><td>Shared profile by default</td></tr>
+            <tr><td>Tracker blocking</td><td class="us"><span class="yes">On by default</span></td><td><span class="yes">Built-in stealth</span></td><td><span class="no">Extension territory</span></td></tr>
+            <tr><td>Runtime footprint</td><td class="us">One Node process, zero deps</td><td>~70 MiB binary (published)</td><td>300+ MB</td></tr>
+            <tr><td>License</td><td class="us">Apache-2.0, fully open source</td><td>Apache-2.0</td><td>BSD (Chromium)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="fineprint">Need pixel-perfect rendering, WebGL or full V8 semantics? Use Obscura or Chrome — they're excellent. Need a browser that moves at agent speed and answers in markdown? That's the gap Nomad fills. Figures for Obscura/Chrome are their published/typical values; Nomad's are measured with <span class="mono">nomad bench</span> — run it yourself.</p>
+    </div>
+  </section>
+
+  <!-- ============ MCP ============ -->
+  <section id="mcp" class="hairline-top">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="sec-label">06 — Built for agents</p>
+        <h2>An MCP server, out of the box.</h2>
+        <p class="lede"><span class="mono">nomad mcp</span> exposes the browser as tools your agent can call directly — navigate once, then read, click, fill and evaluate against a live page.</p>
+      </div>
+      <div class="tools-grid">
+        <div class="tool-chip reveal"><code>browser_navigate</code><p>Go to a URL on the live page; get title, status and a timing breakdown back.</p></div>
+        <div class="tool-chip reveal"><code>browser_snapshot</code><p>Current page as text, markdown or HTML — chrome stripped, content kept.</p></div>
+        <div class="tool-chip reveal"><code>browser_markdown</code><p>Clean markdown conversion of the live page, headings and links intact.</p></div>
+        <div class="tool-chip reveal"><code>browser_evaluate</code><p>Run JavaScript in the page and return the result to the agent.</p></div>
+        <div class="tool-chip reveal"><code>browser_click / browser_fill</code><p>Drive forms and buttons by CSS selector, like a script would.</p></div>
+        <div class="tool-chip reveal"><code>browser_fetch</code><p>One-shot fetch as html, text, markdown or links — without disturbing the live page.</p></div>
+      </div>
+      <div class="codeblock reveal"><button class="copy-btn" aria-label="Copy MCP config">Copy</button><pre><code><span class="cm">// Claude Desktop / Cursor MCP config — see examples/mcp.json in the repo</span>
+{
+  <span class="str">"mcpServers"</span>: {
+    <span class="str">"nomad"</span>: {
+      <span class="str">"command"</span>: <span class="str">"node"</span>,
+      <span class="str">"args"</span>: [<span class="str">"/path/to/nomad/bin/nomad.js"</span>, <span class="str">"mcp"</span>]
+    }
+  }
+}</code></pre></div>
+    </div>
+  </section>
+
+  <!-- ============ OPEN SOURCE ============ -->
+  <section id="opensource" class="dark-sec">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="sec-label">07 — Open source</p>
+        <h2>Run it our way, or yours.</h2>
+        <p class="lede">Nomad is open source and fully yours — Apache-2.0, zero dependencies, no telemetry, no account, no phone-home. Self-host the engine in a single Docker container. No lock-in, ever.</p>
+      </div>
+      <div class="dark-grid">
+        <div class="reveal">
+          <div class="codeblock"><button class="copy-btn" aria-label="Copy Docker commands">Copy</button><pre><code><span class="cm"># Build &amp; run — one container, that's the whole install</span>
+<span class="fn">$</span> docker build -t nomad .
+<span class="fn">$</span> docker run -p 9222:9222 nomad
+
+<span class="cm"># Or straight from npm / source</span>
+<span class="fn">$</span> npm i -g nomad-browser
+<span class="fn">$</span> nomad fetch https://example.com --dump markdown</code></pre></div>
+          <p style="color:#9A917E; font-size:14.5px; margin-top:16px;" class="mono">GET /health → {"ok":true,"name":"nomad","version":"0.1.0","bootMs":8}</p>
+        </div>
+        <ul class="checklist reveal">
+          <li><strong>Apache-2.0 licensed</strong> — use it, fork it, ship it. Read <a href="https://github.com/nomad-browser/nomad" style="color:#FF8A50;">the source</a>.</li>
+          <li><strong>Zero runtime dependencies</strong> — the whole engine is auditable in an afternoon.</li>
+          <li><strong>No telemetry, no accounts</strong> — your agents' browsing is your business.</li>
+          <li><strong>Isolated by construction</strong> — every session starts clean and ends discarded.</li>
+          <li><strong>Trackers blocked by default</strong> — agents shouldn't pay for ad-tech.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ CTA ============ -->
+  <div class="cta wrap">
+    <img src="assets/mark.svg" alt="" width="64" height="64" style="margin:0 auto 26px;">
+    <h2>Give your agents a browser<br>built for moving.</h2>
+    <p>Install it in the time Chrome takes to cold-start. Your agents will feel the difference on the first task.</p>
+    <div class="hero-ctas">
+      <a class="btn btn-ember" href="docs.html#installation">Get Nomad free</a>
+      <a class="btn btn-ghost" href="https://github.com/nomad-browser/nomad" target="_blank" rel="noopener">View on GitHub</a>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="index.html"><img class="mark" src="assets/mark.svg" alt="" width="34" height="34"><span>nomad<span class="dot">.</span></span></a>
+        <p class="footer-tag">The open-source headless browser for AI agents. No UI. Just internet.</p>
+      </div>
+      <div>
+        <h4>Product</h4>
+        <a href="product.html">Overview</a>
+        <a href="#bench">Benchmarks</a>
+        <a href="#compare">Comparison</a>
+        <a href="#mcp">MCP for agents</a>
+      </div>
+      <div>
+        <h4>Docs</h4>
+        <a href="docs.html">Introduction</a>
+        <a href="docs.html#installation">Installation</a>
+        <a href="docs.html#quickstart">Quickstart</a>
+        <a href="docs.html#cli-reference">CLI reference</a>
+      </div>
+      <div>
+        <h4>Project</h4>
+        <a href="https://github.com/nomad-browser/nomad" target="_blank" rel="noopener">GitHub</a>
+        <a href="docs.html#contributing">Contributing</a>
+        <a href="docs.html#faq">FAQ</a>
+        <a href="docs.html#architecture">Architecture</a>
+      </div>
+    </div>
+    <p class="credit">Nomad is an independent project, inspired by <a href="https://github.com/h4ckf0r0day/obscura" target="_blank" rel="noopener">Obscura</a> — thanks to that project for showing agents deserve a browser of their own. Not affiliated; go star them too.</p>
+    <div class="footer-bottom">
+      <span>© <span data-year>2026</span> Nomad contributors · Apache-2.0</span>
+      <span>{ "ui": "none", "pixels": 0, "boot_ms": "~31", "telemetry": "none" }</span>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

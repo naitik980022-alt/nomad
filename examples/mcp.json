@@ -1,0 +1,9 @@
+{
+  "//": "Merge this into your MCP client's config (e.g. Claude Desktop claude_desktop_config.json, or Cursor MCP settings). Adjust the path to your nomad checkout.",
+  "mcpServers": {
+    "nomad": {
+      "command": "node",
+      "args": ["/absolute/path/to/nomad/bin/nomad.js", "mcp"]
+    }
+  }
+}
