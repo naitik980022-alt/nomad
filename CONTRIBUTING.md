@@ -26,7 +26,7 @@ Requirements: Node ≥ 18. No install step — there are zero runtime dependenci
 - **Style:** ESM, no build step, `node --check` clean. Match the surrounding
   code — modules are single-purpose (`dom`, `net`, `sandbox`, `page`, …).
 - **Docs travel with code.** Behaviour changes update `docs/` and, where user-
-  facing, `website/docs.html` in the same PR.
+  facing, `docs.html` in the same PR.
 
 ## Where to help most
 

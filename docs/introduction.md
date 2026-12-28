@@ -15,4 +15,4 @@ Nomad is an open-source headless browser for AI agents and automation. It fetche
 
 Nomad is an independent project inspired by [Obscura](https://github.com/h4ckf0r0day/obscura). Where Obscura aims to be a full browser engine (V8, native rendering), Nomad optimises for the narrower, common agent job: *get the readable web, immediately, in machine-shaped formats.*
 
-See also: [Quickstart](quickstart.md) · [CLI reference](cli-reference.md) · [Benchmarks](benchmarks.md) · [Architecture](architecture.md). The website version of these docs lives in `website/docs.html`.
+See also: [Quickstart](quickstart.md) · [CLI reference](cli-reference.md) · [Benchmarks](benchmarks.md) · [Architecture](architecture.md). The website version of these docs lives in `docs.html`.

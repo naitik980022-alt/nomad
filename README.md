@@ -14,7 +14,7 @@ and hands your agent clean pages over CDP, MCP, HTTP, a CLI, and a library API.
 [![Zero dependencies](https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg)]()
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-[Website & docs](website/index.html) · [Product](website/product.html) · [Benchmarks](#benchmarks) · [Architecture](#architecture) · [Contributing](CONTRIBUTING.md)
+[Website & docs](index.html) · [Product](product.html) · [Benchmarks](#benchmarks) · [Architecture](#architecture) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
