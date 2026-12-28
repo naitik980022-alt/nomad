@@ -6,7 +6,7 @@ how little there is: keep it dependency-free, fast, and honest.
 ## Setup
 
 ```bash
-git clone https://github.com/nomad-browser/nomad.git
+git clone https://github.com/naitik980022-alt/nomad.git
 cd nomad
 node bin/nomad.js fetch https://example.com --dump markdown
 npm test          # node --test — must be green (no network needed)

@@ -32,13 +32,13 @@
   ],
   "author": "Nomad contributors",
   "license": "Apache-2.0",
-  "homepage": "https://github.com/nomad-browser/nomad#readme",
+  "homepage": "https://github.com/naitik980022-alt/nomad#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/nomad-browser/nomad.git"
+    "url": "git+https://github.com/naitik980022-alt/nomad.git"
   },
   "bugs": {
-    "url": "https://github.com/nomad-browser/nomad/issues"
+    "url": "https://github.com/naitik980022-alt/nomad/issues"
   },
   "engines": {
     "node": ">=18"

@@ -47,7 +47,7 @@ Nomad keeps only what machines need: fetch, parse, run the page's JavaScript, re
 npm i -g nomad-browser
 
 # …or from source
-git clone https://github.com/nomad-browser/nomad.git
+git clone https://github.com/naitik980022-alt/nomad.git
 cd nomad
 node bin/nomad.js --version
 
