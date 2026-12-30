@@ -225,6 +225,8 @@ export function createSandboxContext(page, { userAgent = DEFAULT_USER_AGENT } = 
         blockTrackers: page._browser._blockTrackers,
         timeoutMs: page._browser._timeoutMs,
         allowPrivateHosts: page._browser._allowPrivateHosts,
+        allowFileAccess: page._browser._allowFileAccess,
+        maxResponseBytes: page._browser._maxResponseBytes,
         signal: page._navAbort?.signal,
       });
       if (res.blocked) throw new TypeError(`Blocked tracker request: ${u}`);
@@ -285,6 +287,8 @@ export async function runPageScripts(page, { external = true } = {}) {
           blockTrackers: page._browser._blockTrackers,
           timeoutMs: page._browser._timeoutMs,
           allowPrivateHosts: page._browser._allowPrivateHosts,
+        allowFileAccess: page._browser._allowFileAccess,
+        maxResponseBytes: page._browser._maxResponseBytes,
           signal: page._navAbort?.signal,
         });
         if (res.status >= 200 && res.status < 300 && res.body) {

@@ -10,7 +10,8 @@ import http from 'node:http';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { Browser, fetchURL, isPrivateHostname, isPrivateIPv4, isPrivateIPv6, BlockedUrlError } from '../src/index.js';
+import { pathToFileURL } from 'node:url';
+import { Browser, fetchURL, isPrivateHostname, isPrivateIPv4, isPrivateIPv6, BlockedUrlError, CookieJar } from '../src/index.js';
 import { assertHostResolvesPublic } from '../src/net.js';
 
 let server, base, hits = 0, tmpdir;
@@ -24,6 +25,7 @@ before(async () => {
     else if (req.url === '/redir-private') { res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' }); res.end(); }
     else if (req.url === '/redir-file') { res.writeHead(302, { location: 'file:///etc/passwd' }); res.end(); }
     else if (req.url === '/redir-loop') { res.writeHead(302, { location: '/redir-loop' }); res.end(); }
+    else if (req.url === '/big') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('x'.repeat(5000)); }
     else { res.writeHead(404); res.end('nope'); }
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -112,13 +114,58 @@ test('redirects: relative followed; to-private, to-file, and loops rejected', as
   );
 });
 
-test('file:// explicit local read allowed; remote-host file:// blocked', async () => {
+test('file:// denied by default; explicit opt-in allows local reads; remote-host file:// blocked', async () => {
   const f = path.join(tmpdir, 'page.html');
   await writeFile(f, '<html><head><title>Local</title></head><body>from disk</body></html>');
-  const res = await fetchURL(`file://${f}`);
+  const fileUrl = pathToFileURL(f).href;
+  // Default-deny: no caller may read the host filesystem unless it opted in.
+  await assert.rejects(fetchURL(fileUrl), (err) => err.code === 'NOMAD_BLOCKED_URL');
+  const browser = new Browser();
+  await assert.rejects(browser.fetch(fileUrl), /file:\/\/ access is disabled/);
+  await browser.close();
+  // Opt-in works for explicit local files (CLI --allow-file / allowFileAccess).
+  const res = await fetchURL(fileUrl, { allowFileAccess: true });
   assert.equal(res.status, 200);
   assert.match(res.body, /from disk/);
-  await assert.rejects(fetchURL('file://example.com/etc/passwd'), (err) => err.code === 'NOMAD_BLOCKED_URL');
+  await assert.rejects(fetchURL('file://example.com/etc/passwd', { allowFileAccess: true }), (err) => err.code === 'NOMAD_BLOCKED_URL');
+});
+
+test('response-size limits: network body cap and data: cap enforced', async () => {
+  await assert.rejects(
+    fetchURL(base + '/big', { allowPrivateHosts: true, maxResponseBytes: 1000 }),
+    (err) => err.code === 'NOMAD_RESPONSE_TOO_LARGE',
+  );
+  const ok = await fetchURL(base + '/big', { allowPrivateHosts: true, maxResponseBytes: 100000 });
+  assert.equal(ok.body.length, 5000);
+  await assert.rejects(
+    fetchURL('data:,' + 'y'.repeat(5000), { maxResponseBytes: 1000 }),
+    (err) => err.code === 'NOMAD_RESPONSE_TOO_LARGE',
+  );
+});
+
+test('CookieJar scoping: domain, path, Secure, and Domain-injection rejection', () => {
+  const jar = new CookieJar();
+  const headers = (setCookie) => ({ getSetCookie: () => setCookie, get: () => null });
+  // Normal host cookie with Path scope.
+  jar.setFromHeaders(headers(['a=1; Path=/admin']), 'https://example.com/login');
+  assert.equal(jar.headerFor('https://example.com/admin/x'), 'a=1');
+  assert.equal(jar.headerFor('https://example.com/other'), '', 'path-scoped cookie must not leak outside its path');
+  // Cross-domain injection: evil.com may not plant a cookie for example.com.
+  jar.setFromHeaders(headers(['bad=1; Domain=example.com']), 'https://evil.com/');
+  assert.equal(jar.headerFor('https://example.com/'), '', 'foreign Domain= must be rejected');
+  // Parent-domain cookie set by a subdomain is allowed (RFC 6265) and sent to siblings.
+  jar.setFromHeaders(headers(['shared=2; Domain=example.com; Path=/']), 'https://sub.example.com/');
+  assert.match(jar.headerFor('https://other.example.com/'), /shared=2/);
+  assert.doesNotMatch(jar.headerFor('https://other.example.com/'), /bad=/);
+  // Secure cookies are only sent over https:.
+  jar.setFromHeaders(headers(['sec=3; Secure; Path=/']), 'https://example.com/');
+  assert.doesNotMatch(jar.headerFor('http://example.com/'), /sec=3/);
+  assert.match(jar.headerFor('https://example.com/'), /sec=3/);
+  // Same name on different domains does not overwrite.
+  jar.set('dup', 'one', 'a.com', '/');
+  jar.set('dup', 'two', 'b.com', '/');
+  assert.equal(jar.headerFor('https://a.com/'), 'dup=one');
+  assert.equal(jar.headerFor('https://b.com/'), 'dup=two');
 });
 
 test('data: URLs decode; malformed data: URL rejected', async () => {

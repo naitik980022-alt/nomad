@@ -1,7 +1,7 @@
 // Nomad Browser — one isolated session: own cookies, own storage, own pages.
 // Agents get a fresh one per task; nothing bleeds between runs.
 
-import { CookieJar, DEFAULT_USER_AGENT } from './net.js';
+import { CookieJar, DEFAULT_USER_AGENT, DEFAULT_MAX_RESPONSE_BYTES } from './net.js';
 import { Page } from './page.js';
 
 export { NOMAD_VERSION } from './version.js';
@@ -16,6 +16,10 @@ export class Browser {
     // Security: private/loopback hosts are blocked by default (SSRF guard).
     // Opt in only for deliberate local-dev targets / test fixtures.
     allowPrivateHosts = false,
+    // Security: file:// reads are denied by default (local-file disclosure
+    // guard). Opt in only when the caller explicitly intends local files.
+    allowFileAccess = false,
+    maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
     // Resource limits (0 = unlimited). Defaults bound runaway agents.
     maxPages = 32,
     maxConcurrentNavigations = 8,
@@ -26,6 +30,8 @@ export class Browser {
     this._blockTrackers = blockTrackers;
     this._timeoutMs = timeoutMs;
     this._allowPrivateHosts = allowPrivateHosts;
+    this._allowFileAccess = allowFileAccess;
+    this._maxResponseBytes = maxResponseBytes;
     this._maxPages = maxPages;
     this._maxConcurrentNavigations = maxConcurrentNavigations;
     this._jar = new CookieJar();

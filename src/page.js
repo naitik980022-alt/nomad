@@ -76,6 +76,8 @@ export class Page {
         jar: this._browser._jar,
         blockTrackers: this._browser._blockTrackers,
         allowPrivateHosts: this._browser._allowPrivateHosts,
+        allowFileAccess: this._browser._allowFileAccess,
+        maxResponseBytes: this._browser._maxResponseBytes,
         signal: controller.signal,
       });
       if (superseded()) throw abortError();

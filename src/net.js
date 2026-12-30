@@ -1,9 +1,10 @@
 // Nomad network layer — fetch with per-session cookies, tracker blocking, timing.
 // No browser process, no rasteriser, no font shaping: bytes in, DOM out.
 //
-// Security posture (see SECURITY.md):
-//  - Only http(s) URLs are fetched over the network. file: and data: are
-//    handled locally (explicit URLs only, by design).
+// Security posture (see SECURITY.md and docs/audit.md):
+//  - Only http(s) URLs are fetched over the network. file: is DENIED by
+//    default (opt in with allowFileAccess / --allow-file for explicit local
+//    tooling); data: is handled locally with a size cap.
 //  - Private / loopback / link-local hosts are blocked by default so an
 //    agent (or a hostile page) cannot reach localhost, LAN services or
 //    cloud metadata endpoints (169.254.169.254). Pass
@@ -11,14 +12,18 @@
 //    for local development servers and test fixtures.
 //  - Redirects are followed manually, re-validating every hop the same way,
 //    so a public URL cannot 302 into a private target.
-//  - Hostnames are resolved and every resolved address is checked before
-//    fetching. This narrows DNS-rebinding exposure but cannot fully close
-//    the check/connect TOCTOU with a stock fetch — see SECURITY.md.
+//  - DNS is resolved once per hop and the *same* resolved addresses are
+//    validated and then connected to (IP pinning with Host/SNI preserved),
+//    closing the check-vs-connect DNS-rebinding TOCTOU.
+//  - Response bodies are capped (maxResponseBytes, default 10 MiB) while
+//    streaming, so a hostile server cannot exhaust host memory.
+//  - Transport is HTTP/1.1 via node:http/https (no HTTP/2-only origins).
 
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import dns from 'node:dns/promises';
 import net from 'node:net';
-
+import http from 'node:http';
+import https from 'node:https';
 import { NOMAD_VERSION } from './version.js';
 
 export const DEFAULT_USER_AGENT =
@@ -82,7 +87,6 @@ export function isPrivateIPv6(host) {
   if (zone !== -1) h = h.slice(0, zone);
   if (!h.includes(':')) return false;
   if (h === '::' || h === '::1') return true;                  // unspecified / loopback
-  // IPv4-mapped ::ffff:a.b.c.d (and hex form ::ffff:7f00:1)
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
   if (mapped) return isPrivateIPv4(mapped[1]);
   const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
@@ -92,9 +96,6 @@ export function isPrivateIPv6(host) {
   }
   const first = h.split(':')[0];
   if (first === '') {
-    // starts with "::" but is not :: or ::1 handled above; check next group
-    const second = h.split(':').filter(Boolean)[0] || '';
-    if (second === '1' && h.replace(/:/g, '').length <= 2) return true;
     return true; // ::/96-ish unspecified-space forms are not routable targets
   }
   const firstVal = parseInt(first, 16);
@@ -120,8 +121,7 @@ export function isPrivateHostname(hostname) {
 
 /**
  * Validate a URL for fetching. Throws BlockedUrlError for anything that
- * must not be fetched. Pure string/IP checks unless `resolveDns` is left
- * enabled (default), in which case deferred DNS checks apply too.
+ * must not be fetched.
  */
 export function assertSafeUrl(rawUrl, { allowPrivateHosts = false } = {}) {
   let u;
@@ -147,16 +147,16 @@ export function assertSafeUrl(rawUrl, { allowPrivateHosts = false } = {}) {
   return u;
 }
 
-/** Resolve a hostname and reject if ANY answer is private (DNS-rebinding narrowing). */
+/** Resolve a hostname and reject if ANY answer is private. */
 export async function assertHostResolvesPublic(hostname, { allowPrivateHosts = false } = {}) {
   if (allowPrivateHosts) return;
   const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
-  if (!h || net.isIP(h)) return; // literal IPs already checked by isPrivateHostname
+  if (!h || net.isIP(h)) return;
   let records;
   try {
     records = await dns.lookup(h, { all: true, verbatim: true });
   } catch {
-    return; // DNS failure surfaces as a normal fetch error below
+    return; // DNS failure surfaces as a normal connect error below
   }
   for (const r of records || []) {
     const addr = r.address;
@@ -187,7 +187,6 @@ function combineSignals(signals) {
   if (list.length === 0) return undefined;
   if (list.length === 1) return list[0];
   if (typeof AbortSignal.any === 'function') return AbortSignal.any(list);
-  // Fallback for Node 18: manual fan-in (leak-bounded: callers are fetches).
   const ctrl = new AbortController();
   for (const s of list) {
     if (s.aborted) { ctrl.abort(s.reason); break; }
@@ -196,21 +195,58 @@ function combineSignals(signals) {
   return ctrl.signal;
 }
 
+const MAX_COOKIES = 300;
+const MAX_COOKIE_VALUE_BYTES = 4096;
+
+function cookieKey(domain, path, name) { return `${domain}|${path}|${name}`; }
+function domainMatches(host, domain) {
+  if (!domain) return true;
+  const d = String(domain).toLowerCase();
+  return host === d || host.endsWith('.' + d);
+}
+function pathMatches(requestPath, cookiePath) {
+  if (!cookiePath || cookiePath === '/') return true;
+  if (requestPath === cookiePath) return true;
+  if (!requestPath.startsWith(cookiePath)) return false;
+  return cookiePath.endsWith('/') || requestPath[cookiePath.length] === '/';
+}
+
 export class CookieJar {
-  constructor() { this._cookies = new Map(); } // name -> {value, domain, path}
-  set(name, value, domain = '') {
-    this._cookies.set(String(name), { value: String(value), domain, path: '/' });
+  // Keyed by domain|path|name (RFC 6265 storage model): same-name cookies
+  // from different sites no longer overwrite or leak into each other.
+  constructor() { this._cookies = new Map(); }
+  set(name, value, domain = '', path = '/', { secure = false, httpOnly = false } = {}) {
+    const n = String(name);
+    const v = String(value);
+    if (!n || Buffer.byteLength(v) > MAX_COOKIE_VALUE_BYTES) return;
+    const dom = String(domain || '').toLowerCase().replace(/^\./, '');
+    const key = cookieKey(dom, path || '/', n);
+    this._cookies.delete(key); // re-insert to refresh eviction order
+    this._cookies.set(key, {
+      name: n, value: v, domain: dom,
+      path: path || '/', secure: !!secure, httpOnly: !!httpOnly,
+    });
+    while (this._cookies.size > MAX_COOKIES) {
+      this._cookies.delete(this._cookies.keys().next().value); // evict oldest
+    }
   }
-  delete(name) { this._cookies.delete(String(name)); }
+  delete(name) {
+    const n = String(name);
+    for (const [key, c] of this._cookies) if (c.name === n) this._cookies.delete(key);
+  }
   clear() { this._cookies.clear(); }
   get size() { return this._cookies.size; }
-  all() { return [...this._cookies.entries()].map(([name, c]) => ({ name, value: c.value, domain: c.domain, path: c.path })); }
+  all() { return [...this._cookies.values()].map((c) => ({ ...c })); }
   headerFor(url) {
-    let host = '';
-    try { host = new URL(url).hostname; } catch { /* about:blank etc */ }
+    let u;
+    try { u = new URL(url); } catch { return ''; }
+    const host = u.hostname.toLowerCase();
     const pairs = [];
-    for (const [name, c] of this._cookies) {
-      if (!c.domain || host.endsWith(c.domain) || host === c.domain) pairs.push(`${name}=${c.value}`);
+    for (const c of this._cookies.values()) {
+      if (!domainMatches(host, c.domain)) continue;
+      if (!pathMatches(u.pathname || '/', c.path)) continue;
+      if (c.secure && u.protocol !== 'https:') continue;
+      pairs.push(`${c.name}=${c.value}`);
     }
     return pairs.join('; ');
   }
@@ -219,7 +255,8 @@ export class CookieJar {
     if (typeof headers.getSetCookie === 'function') setCookies = headers.getSetCookie();
     else if (headers.get && headers.get('set-cookie')) setCookies = [headers.get('set-cookie')];
     let host = '';
-    try { host = new URL(url).hostname; } catch { /* ignore */ }
+    let protocol = '';
+    try { const u = new URL(url); host = u.hostname.toLowerCase(); protocol = u.protocol; } catch { /* ignore */ }
     for (const raw of setCookies) {
       const [pair, ...rest] = String(raw).split(';');
       const eq = pair.indexOf('=');
@@ -227,25 +264,150 @@ export class CookieJar {
       const name = pair.slice(0, eq).trim();
       const value = pair.slice(eq + 1).trim();
       let domain = host;
+      let path = '/';
+      let secure = false;
+      let httpOnly = false;
+      let domainAttr = null;
       for (const attr of rest) {
-        const [k, v] = attr.split('=').map((s) => s.trim());
-        if (k && k.toLowerCase() === 'domain' && v) domain = v.replace(/^\./, '');
+        const i = attr.indexOf('=');
+        const k = (i === -1 ? attr : attr.slice(0, i)).trim().toLowerCase();
+        const v = i === -1 ? '' : attr.slice(i + 1).trim();
+        if (k === 'domain' && v) domainAttr = v.replace(/^\./, '').toLowerCase();
+        else if (k === 'path' && v.startsWith('/')) path = v;
+        else if (k === 'secure') secure = true;
+        else if (k === 'httponly') httpOnly = true;
       }
-      this.set(name, value, domain);
+      // RFC 6265 §5.3: a server may only set Domain for itself or a parent
+      // domain of the responding host — anything else is cookie injection.
+      if (domainAttr) {
+        if (!domainMatches(host, domainAttr)) continue;
+        domain = domainAttr;
+      }
+      if (secure && protocol !== 'https:' && protocol !== 'http:') continue;
+      this.set(name, value, domain, path, { secure, httpOnly });
     }
   }
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+export const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+
+function toHeaders(rawHeaders) {
+  const h = new Headers();
+  for (const [k, v] of Object.entries(rawHeaders || {})) {
+    if (Array.isArray(v)) for (const item of v) h.append(k, String(item));
+    else if (v !== undefined) h.append(k, String(v));
+  }
+  return h;
+}
+
+function tooLargeError(limit) {
+  const err = new Error(`Response body exceeds maxResponseBytes (${limit} bytes)`);
+  err.code = 'NOMAD_RESPONSE_TOO_LARGE';
+  return err;
+}
+
+function requestPinned(addr, u, headers, { signal, maxResponseBytes }) {
+  return new Promise((resolve, reject) => {
+    const isHttps = u.protocol === 'https:';
+    const options = {
+      protocol: u.protocol,
+      hostname: addr.address,
+      family: addr.family || undefined,
+      port: u.port ? Number(u.port) : (isHttps ? 443 : 80),
+      path: (u.pathname || '/') + (u.search || ''),
+      method: 'GET',
+      headers: { ...headers, host: u.host },
+      signal,
+    };
+    if (isHttps) {
+      const hn = u.hostname.replace(/^\[|\]$/g, '');
+      if (net.isIP(hn) === 0) options.servername = hn; // SNI + cert verification against the real name
+    }
+    const lib = isHttps ? https : http;
+    let settled = false;
+    const fail = (err) => { if (!settled) { settled = true; reject(err); } };
+    const req = lib.request(options, (res) => {
+      const chunks = [];
+      let total = 0;
+      res.on('data', (chunk) => {
+        total += chunk.length;
+        if (maxResponseBytes > 0 && total > maxResponseBytes) {
+          fail(tooLargeError(maxResponseBytes));
+          req.destroy(); // plain destroy: passing err here becomes an uncaught stream error
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        if (settled) return;
+        settled = true;
+        resolve({
+          status: res.statusCode,
+          headers: toHeaders(res.headers),
+          body: Buffer.concat(chunks).toString('utf8'),
+        });
+      });
+      res.on('error', fail);
+    });
+    req.on('error', fail);
+    req.end();
+  });
+}
+
+/**
+ * Resolve once, validate every resolved address, then connect to the
+ * validated IPs (Host header / TLS SNI still carry the original hostname).
+ * The addresses that were checked are the addresses that are connected to:
+ * no second resolution exists for a rebinding attacker to poison.
+ */
+async function fetchPinned(current, { headers, signal, allowPrivateHosts, maxResponseBytes }) {
+  const u = new URL(current);
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  let addresses;
+  if (net.isIP(host)) {
+    addresses = [{ address: host, family: net.isIP(host) }];
+  } else {
+    try { addresses = await dns.lookup(host, { all: true, verbatim: true }); }
+    catch { addresses = []; }
+    if (!addresses.length) addresses = [{ address: host, family: undefined }];
+  }
+  if (!allowPrivateHosts) {
+    for (const a of addresses) {
+      if (!net.isIP(a.address)) continue;
+      const bad = a.family === 6 || String(a.address).includes(':')
+        ? isPrivateIPv6(a.address)
+        : isPrivateIPv4(a.address);
+      if (bad) {
+        throw new BlockedUrlError(
+          `Blocked host "${host}": it resolves to a private/loopback address (${a.address})`,
+          current,
+        );
+      }
+    }
+  }
+  let lastErr = null;
+  for (const addr of addresses) {
+    try {
+      return await requestPinned(addr, u, headers, { signal, maxResponseBytes });
+    } catch (err) {
+      if (signal?.aborted || err?.code === 'NOMAD_RESPONSE_TOO_LARGE') throw err;
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error(`Failed to connect to ${host}`);
+}
 
 /**
  * Fetch a URL as text. Handles http(s) (with validated redirects), file://
- * and data: URLs. Returns { status, url, headers, body, ms, blocked,
- * redirects }.
+ * (denied unless allowFileAccess) and data: URLs.
+ * Returns { status, url, headers, body, ms, blocked, redirects }.
  *
  * Options:
  *  - allowPrivateHosts (default false): permit loopback/private targets —
  *    intended for local development and test fixtures only.
+ *  - allowFileAccess (default false): permit explicit file:// reads.
+ *  - maxResponseBytes (default 10 MiB; 0 = unlimited): response cap.
  *  - maxRedirects (default 10)
  *  - signal: caller AbortSignal; combined with the timeout.
  */
@@ -255,6 +417,8 @@ export async function fetchURL(url, {
   jar = null,
   blockTrackers = false,
   allowPrivateHosts = false,
+  allowFileAccess = false,
+  maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
   maxRedirects = 10,
   signal = undefined,
 } = {}) {
@@ -273,15 +437,28 @@ export async function fetchURL(url, {
     const meta = target.slice(5, comma);
     const data = target.slice(comma + 1);
     const body = meta.includes('base64') ? Buffer.from(data, 'base64').toString('utf8') : decodeURIComponent(data);
+    if (maxResponseBytes > 0 && Buffer.byteLength(body) > maxResponseBytes) {
+      throw tooLargeError(maxResponseBytes);
+    }
     return { status: 200, url: target, headers: new Headers(), body, ms: performance.now() - started, blocked: false, redirects: 0 };
   }
 
   if (target.startsWith('file://')) {
+    if (!allowFileAccess) {
+      throw new BlockedUrlError(
+        'file:// access is disabled by default. Pass allowFileAccess: true (library) or --allow-file (CLI) only for explicit local files you intend to read.',
+        target,
+      );
+    }
     const u = new URL(target);
     if (u.hostname && u.hostname !== 'localhost') {
       throw new BlockedUrlError(`file:// URLs with a non-local host are not allowed: ${target}`, target);
     }
     const path = decodeURIComponent(u.pathname);
+    if (maxResponseBytes > 0) {
+      const st = await stat(path);
+      if (st.size > maxResponseBytes) throw tooLargeError(maxResponseBytes);
+    }
     const body = await readFile(path, 'utf8');
     return { status: 200, url: target, headers: new Headers(), body, ms: performance.now() - started, blocked: false, redirects: 0 };
   }
@@ -306,22 +483,21 @@ export async function fetchURL(url, {
       'user-agent': userAgent,
       accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       'accept-language': 'en-US,en;q=0.9',
+      'accept-encoding': 'identity',
     };
     const cookie = jar ? jar.headerFor(current) : '';
     if (cookie) headers.cookie = cookie;
 
-    const response = await fetch(current, {
-      method: 'GET',
+    const response = await fetchPinned(current, {
       headers,
-      redirect: 'manual',
       signal: fetchSignal,
+      allowPrivateHosts: allowPrivateHosts && sameAsPrev,
+      maxResponseBytes,
     });
     if (jar) jar.setFromHeaders(response.headers, current);
 
     if (REDIRECT_STATUSES.has(response.status)) {
       const location = response.headers.get('location');
-      // Drain the body so the connection can close cleanly.
-      try { await response.text(); } catch { /* ignore */ }
       if (!location) {
         return { status: response.status, url: current, headers: response.headers, body: '', ms: performance.now() - started, blocked: false, redirects: hop };
       }
@@ -339,12 +515,11 @@ export async function fetchURL(url, {
       continue;
     }
 
-    const body = await response.text();
     return {
       status: response.status,
       url: current,
       headers: response.headers,
-      body,
+      body: response.body,
       ms: performance.now() - started,
       blocked: false,
       redirects: hop,

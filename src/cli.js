@@ -26,6 +26,7 @@ fetch options:
   --user-agent <ua>    Override the User-Agent
   --proxy <url>        Accepted for compatibility; see docs (proxy pools are a cloud concern)
   --allow-private      Allow loopback/private hosts (local dev only; SSRF guard off)
+  --allow-file         Allow explicit file:// URLs (denied by default)
   -o, --output <file>  Write to file instead of stdout
   -q, --quiet          Suppress the timing line on stderr
 
@@ -87,7 +88,7 @@ export async function main(argv = process.argv.slice(2)) {
     const proxy = optValue(rest, ['--proxy'], null);
     if (proxy) console.error(`nomad: warning — --proxy is accepted but not applied by this build (use a proxy-aware transport in front of Nomad, or Nomad Cloud). Proxy ignored: ${proxy}`);
 
-    const browser = new Browser({ userAgent: ua, js: jsEnabled, timeoutMs: timeoutSec * 1000, allowPrivateHosts: hasFlag(rest, ['--allow-private']) });
+    const browser = new Browser({ userAgent: ua, js: jsEnabled, timeoutMs: timeoutSec * 1000, allowPrivateHosts: hasFlag(rest, ['--allow-private']), allowFileAccess: hasFlag(rest, ['--allow-file']) });
     try {
       const bootStart = performance.now();
       const page = await browser.newPage();
