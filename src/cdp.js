@@ -8,7 +8,8 @@
 //  - Playwright probes /json/version/ (trailing slash) — normalised.
 //  - Puppeteer/Playwright use flat sessions: replies echo sessionId, and
 //    attach/target/lifecycle events must be emitted for goto() to resolve.
-//  - Unknown methods get a tolerant empty ack so probing clients proceed.
+//  - Unknown methods get a proper -32601 error; harmless startup probes
+//    (Audits/Performance/WebMCP enables etc.) are acked explicitly.
 
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -407,28 +408,60 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
         case 'Inspector.enable':
         case 'Security.enable':
         case 'Security.setIgnoreCertificateErrors':
-        case 'Emulation.setDeviceMetricsOverride':
         case 'Emulation.setUserAgentOverride':
         case 'Emulation.setTouchEmulationEnabled':
+        // Sent by Playwright during page init; failure there aborts page
+        // creation in the client, so these are acknowledged (documented
+        // no-ops: no focus/media emulation fidelity in this engine).
+        case 'Emulation.setFocusEmulationEnabled':
+        case 'Emulation.setEmulatedMedia':
+        case 'Emulation.setScrollbarsHidden':
+        case 'Emulation.setCPUThrottlingRate':
+        case 'Emulation.setTimezoneId':
+        case 'Emulation.setLocaleOverride':
         case 'Page.setBypassCSP':
         case 'Page.setWebLifecycleState':
         case 'Page.bringToFront':
-        case 'Fetch.enable':
-        case 'Fetch.disable':
         case 'Runtime.addBinding':
         case 'Runtime.removeBinding':
         case 'Storage.getStorageKey':
+        // Harmless probe/enable domains real clients send during startup.
+        // Everything not listed here (or implemented above) gets a proper
+        // protocol error — no fake success. (Fetch interception notably
+        // errors: implementing it silently-wrong would be worse.)
+        case 'Browser.setDownloadBehavior':
+        case 'Browser.setWindowBounds':
+        case 'Audits.enable':
+        case 'Performance.enable':
+        case 'WebMCP.enable':
+        case 'Accessibility.enable':
+        case 'CSS.enable':
+        case 'DOMDebugger.enable':
+        case 'Overlay.enable':
+        case 'Overlay.disable':
+        case 'ServiceWorker.enable':
           return reply({});
+        case 'Network.setExtraHTTPHeaders': {
+          const hdrs = {};
+          for (const [k, v] of Object.entries(params.headers || {})) if (typeof v === 'string') hdrs[k] = v;
+          browser._extraHeaders = hdrs;
+          return reply({});
+        }
         case 'Page.createIsolatedWorld': {
           const sid = msg.sessionId || PAGE_SESSION;
           if (params.worldName) utilityWorldBySession.set(sid, params.worldName);
           emit({ method: 'Runtime.executionContextCreated', sessionId: msg.sessionId, params: contextCreated(++execContextCounter, params.worldName || '', false) });
           return reply({});
         }
-        case 'Page.addScriptToEvaluateOnNewDocument':
-          return reply({ identifier: 'nomad-script-1' });
-        case 'Page.removeScriptToEvaluateOnNewDocument':
+        case 'Page.addScriptToEvaluateOnNewDocument': {
+          const identifier = `nomad-script-${++loaderCounter}`;
+          browser._newDocumentScripts.push({ identifier, source: String(params.source || '') });
+          return reply({ identifier });
+        }
+        case 'Page.removeScriptToEvaluateOnNewDocument': {
+          browser._newDocumentScripts = browser._newDocumentScripts.filter((s) => s.identifier !== params.identifier);
           return reply({});
+        }
         case 'Page.getNavigationHistory': {
           const p = await ensurePageForMsg(msg);
           const tid = targetIdForPage(p);
@@ -706,9 +739,10 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
           return reply({});
         }
         default:
-          // Tolerant by design: unknown CDP methods ack empty so clients that
-          // probe can proceed. Documented subset lives in the docs.
-          return reply({});
+          // Honest protocol error for anything not implemented: clients must
+          // learn a feature is missing here, not after trusting a fake ack.
+          // (Harmless startup probes are acked explicitly above.)
+          return { id, error: { code: -32601, message: `'${method}' wasn't found` } };
       }
     } catch (err) {
       return fail(String(err?.message || err));

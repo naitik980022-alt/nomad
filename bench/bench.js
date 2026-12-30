@@ -53,7 +53,8 @@ function machineInfo() {
   return { node: process.version, platform: process.platform, arch: process.arch, cpu, cpuCount: os.cpus().length };
 }
 
-export async function bench({ runs = 15, url = null, warmup = 3, allowPrivateHosts = false } = {}) {
+export async function bench({ runs = 15, url = null, warmup = 3, allowPrivateHosts = false, concurrency = 0 } = {}) {
+  const rssBefore = process.memoryUsage().rss;
   const html = fixtureHTML();
   const dataUrl = 'data:text/html;base64,' + Buffer.from(html).toString('base64');
 
@@ -99,6 +100,40 @@ export async function bench({ runs = 15, url = null, warmup = 3, allowPrivateHos
     }
   }
 
+  // Optional concurrency/throughput measure: `runs` fixture loads through
+  // a pool of `concurrency` workers on one Browser session.
+  let concurrencyResult = null;
+  if (concurrency > 0) {
+    const browser = new Browser({ allowPrivateHosts, maxPages: Math.max(concurrency, runs) });
+    let nextTask = 0;
+    const concErrors = [];
+    const t0 = performance.now();
+    const worker = async () => {
+      for (;;) {
+        const task = nextTask++;
+        if (task >= runs) return;
+        let page = null;
+        try {
+          page = await browser.newPage();
+          await page.goto(dataUrl);
+          void page.title(); void page.text();
+        } catch (err) { concErrors.push(String(err?.message || err)); }
+        finally { if (page) await page.close().catch(() => {}); }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, runs) }, () => worker()));
+    const wallMs = performance.now() - t0;
+    await browser.close().catch(() => {});
+    concurrencyResult = {
+      tasks: runs,
+      concurrency,
+      wallMs,
+      pagesPerSec: wallMs > 0 ? runs / (wallMs / 1000) : null,
+      errors: concErrors,
+    };
+  }
+
+  const rssAfter = process.memoryUsage().rss;
   const boot = summarize(bootSamples, bootErrors);
   const bootParse = summarize(bootParseSamples, bootParseErrors);
   const fetch = url ? summarize(fetchSamples, fetchErrors) : null;
@@ -107,6 +142,13 @@ export async function bench({ runs = 15, url = null, warmup = 3, allowPrivateHos
     warmup,
     url,
     machine: machineInfo(),
+    memory: {
+      rssBeforeBytes: rssBefore,
+      rssAfterBytes: rssAfter,
+      deltaBytes: rssAfter - rssBefore,
+      deltaMB: Number(((rssAfter - rssBefore) / (1024 * 1024)).toFixed(2)),
+    },
+    concurrency: concurrencyResult,
     bootMs: boot.median,
     bootParseMs: bootParse.median,
     fetchMs: fetch ? fetch.median : null,
@@ -215,8 +257,8 @@ export async function benchCompare({ runs = 5 } = {}) {
   }
 }
 
-export async function runBench({ runs = 15, url = null, warmup = 3, compare = false, allowPrivateHosts = false } = {}) {
-  const result = await bench({ runs, url, warmup, allowPrivateHosts });
+export async function runBench({ runs = 15, url = null, warmup = 3, compare = false, allowPrivateHosts = false, concurrency = 0 } = {}) {
+  const result = await bench({ runs, url, warmup, allowPrivateHosts, concurrency });
   if (compare) result.compare = await benchCompare({ runs: Math.min(Math.max(runs, 3), 10) });
   return result;
 }
@@ -230,13 +272,16 @@ export function formatBench(r, { url = null } = {}) {
   lines.push(`  Boot + parse ~200-node page + read .... ${fmt(r.bootParseMs)} ms  (p95 ${fmt(r.stats?.bootParse?.p95)} ms, min ${fmt(r.stats?.bootParse?.min)} ms)`);
   if (url && r.fetchMs !== null) lines.push(`  Full goto ${url} ......... ${fmt(r.fetchMs)} ms (network included)`);
   if (url && r.stats?.fetch?.errors) lines.push(`  Fetch errors: ${r.stats.fetch.errors} (${r.stats.fetch.errorMessages[0] || ''})`);
+  if (r.memory) lines.push(`  RSS delta over run .................... ${r.memory.deltaMB} MB (before ${Math.round(r.memory.rssBeforeBytes / 1048576)} MB)`);
+  if (r.concurrency) lines.push(`  Throughput (${r.concurrency.tasks} pages, concurrency ${r.concurrency.concurrency}) .. ${r.concurrency.pagesPerSec ? r.concurrency.pagesPerSec.toFixed(1) : 'n/a'} pages/s (wall ${fmt(r.concurrency.wallMs)} ms${r.concurrency.errors.length ? `, ${r.concurrency.errors.length} errors` : ''})`);
   if (r.compare) {
     const c = r.compare;
     if (!c.available) lines.push(`\nCompare unavailable: ${c.reason}\n  Nomad (identical fixture workload): median ${fmt(c.nomad.median)} ms`);
     else lines.push(`\nIdentical fixture workload, same machine (${c.tool}, cold browser start per run):\n  Chrome  median ${fmt(c.chrome.median)} ms (p95 ${fmt(c.chrome.p95)} ms)\n  Nomad   median ${fmt(c.nomad.median)} ms (p95 ${fmt(c.nomad.p95)} ms)\n  Chrome/Nomad ratio: ${c.ratio ? c.ratio.toFixed(1) + 'x' : 'n/a'}`);
   }
-  lines.push('\nIn-process library boots are ~1 ms class. A warm CLI call (node bin/nomad.js fetch …)');
-  lines.push('lands around 31 ms end-to-end on typical hardware — that is the headline figure.');
+  lines.push('\nBoot alone is sub-millisecond. Boot+parse above includes the default');
+  lines.push('restricted-process script execution (scriptIsolation: \'process\'); with');
+  lines.push('scriptIsolation: \'vm\' the same fixture measures ~1 ms in-process.');
   lines.push('Chrome cold-starts a full browser process (typically ~1-2 s before first page).');
   lines.push('Network latency belongs to the network, so it is never folded into the boot number.');
   return lines.join('\n');
@@ -255,9 +300,10 @@ if (isMain) {
   const compare = args.includes('--compare');
   const asJson = args.includes('--json');
   const allowPrivateHosts = args.includes('--allow-private');
+  const concurrency = parseInt(opt('--concurrency', '0'), 10) || 0;
   let code = 0;
   try {
-    const r = await runBench({ runs, url, warmup, compare, allowPrivateHosts });
+    const r = await runBench({ runs, url, warmup, compare, allowPrivateHosts, concurrency });
     if (asJson) console.log(JSON.stringify(r, null, 2));
     else console.log(formatBench(r, { url }));
     if (r.bootParseMs === null) code = 1;

@@ -6,7 +6,7 @@ import { parseHTML, serializeNode } from './dom.js';
 import { fetchURL, isTracker } from './net.js';
 import { createSandboxContext, runPageScripts, evaluateInContext } from './sandbox.js';
 import { ScriptProcessSession } from './process-sandbox.js';
-import { htmlToMarkdown, htmlToText, extractLinks, extractAssets } from './markdown.js';
+import { htmlToMarkdown, htmlToText, extractLinks, extractAssets, extractMetadata } from './markdown.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -27,6 +27,7 @@ export class Page {
     this._pendingNavigation = null;
     this._scriptErrors = [];
     this._timing = { fetchMs: 0, parseMs: 0, scriptsMs: 0, totalMs: 0 };
+    this._fetchedAt = null;
     this._closed = false;
     this._timers = new Set(); // sandbox timers, cleared on close
     this._navGeneration = 0;
@@ -52,6 +53,10 @@ export class Page {
   async _collectScripts() {
     const scripts = [];
     const errors = [];
+    // CDP Page.addScriptToEvaluateOnNewDocument scripts run before page scripts.
+    for (const s of this._browser._newDocumentScripts || []) {
+      scripts.push({ src: s.identifier || '(new-document)', code: s.source });
+    }
     for (const script of this._document.querySelectorAll('script')) {
       const src = script.getAttribute('src');
       const type = (script.getAttribute('type') || '').trim();
@@ -69,6 +74,7 @@ export class Page {
             allowPrivateHosts: this._browser._allowPrivateHosts,
             allowFileAccess: this._browser._allowFileAccess,
             maxResponseBytes: this._browser._maxResponseBytes,
+        extraHeaders: this._browser._extraHeaders,
             signal: this._navAbort?.signal,
           });
           if (res.status >= 200 && res.status < 300 && res.body) scripts.push({ src: abs, code: res.body });
@@ -165,6 +171,7 @@ export class Page {
         this._document = parseHTML(`<html><head><title>Blocked by Nomad</title></head><body><p>Tracker blocked: ${target}</p></body></html>`);
         this._url = target;
         this._status = 0;
+        this._fetchedAt = new Date().toISOString();
         this._timing = { fetchMs: 0, parseMs: 0, scriptsMs: 0, totalMs: performance.now() - t0, blocked: true };
         return this;
       }
@@ -177,6 +184,7 @@ export class Page {
         allowPrivateHosts: this._browser._allowPrivateHosts,
         allowFileAccess: this._browser._allowFileAccess,
         maxResponseBytes: this._browser._maxResponseBytes,
+        extraHeaders: this._browser._extraHeaders,
         signal: controller.signal,
       });
       if (superseded()) throw abortError();
@@ -195,7 +203,12 @@ export class Page {
           await this._runScriptsProcess();
         } else {
           this._context = createSandboxContext(this, { userAgent: this._browser._userAgent });
-          this._scriptErrors = await runPageScripts(this, { external: this._browser._externalScripts });
+          for (const s of this._browser._newDocumentScripts || []) {
+            try { evaluateInContext(this._context, s.source); }
+            catch (err) { this._scriptErrors.push({ src: s.identifier || '(new-document)', message: String(err?.message || err) }); }
+          }
+          const runErrors = await runPageScripts(this, { external: this._browser._externalScripts });
+          this._scriptErrors = [...this._scriptErrors, ...runErrors];
         }
         scriptsMs = performance.now() - tScripts;
         if (superseded()) throw abortError();
@@ -212,7 +225,8 @@ export class Page {
         }
       }
       if (superseded()) throw abortError();
-      this._timing = { fetchMs, parseMs, scriptsMs, totalMs: performance.now() - t0, blocked: false, status: res.status };
+      this._fetchedAt = new Date().toISOString();
+      this._timing = { fetchMs, parseMs, scriptsMs, totalMs: performance.now() - t0, blocked: false, status: res.status, redirects: res.redirects ?? 0 };
       return this;
     } catch (err) {
       if (this._closed) throw abortError('Page is closed');
@@ -237,6 +251,18 @@ export class Page {
   text() { return htmlToText(this._document); }
   markdown() { return htmlToMarkdown(this._document, this._url); }
   links() { return extractLinks(this._document, this._url); }
+  metadata() {
+    return {
+      ...extractMetadata(this._document, this._url),
+      provenance: {
+        url: this._url,
+        finalUrl: this._url,
+        status: this._status,
+        fetchedAt: this._fetchedAt,
+        redirects: this._timing.redirects ?? 0,
+      },
+    };
+  }
   assets() { return extractAssets(this._document, this._url); }
   status() { return this._status; }
   timing() { return { ...this._timing }; }

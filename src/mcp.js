@@ -8,7 +8,7 @@ import { Browser, NOMAD_VERSION } from './browser.js';
 export const MCP_TOOLS = [
   {
     name: 'browser_navigate',
-    description: 'Navigate the live Nomad page to a URL.',
+    description: 'Navigate the live Nomad page to a URL. Private/loopback hosts and file:// are blocked by default (SSRF/file guards).',
     inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
   },
   {
@@ -24,6 +24,11 @@ export const MCP_TOOLS = [
   {
     name: 'browser_links',
     description: 'All links on the current page as [{text, href}].',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'browser_metadata',
+    description: 'Research metadata of the live page (title, canonical URL, headings, publication dates, author, language) plus provenance (final URL after redirects, status, fetch time). Null means absent from the page — never inferred.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -43,7 +48,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'browser_fetch',
-    description: 'One-shot fetch of a URL as html, text, markdown or links — without disturbing the live page.',
+    description: 'One-shot fetch of a URL as html, text, markdown or links — without disturbing the live page. Private/loopback hosts and file:// are blocked by default.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' }, format: { type: 'string', enum: ['html', 'text', 'markdown', 'links'] }, selector: { type: 'string' } }, required: ['url'] },
   },
   {
@@ -86,6 +91,10 @@ export function createMcpHandler(browserOptions = {}) {
         case 'browser_links': {
           const p = await ensurePage();
           return textResult(JSON.stringify(p.links(), null, 2));
+        }
+        case 'browser_metadata': {
+          const p = await ensurePage();
+          return textResult(JSON.stringify(p.metadata(), null, 2));
         }
         case 'browser_evaluate': {
           const p = await ensurePage();

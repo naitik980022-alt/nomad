@@ -76,6 +76,7 @@ export class ScriptProcessSession {
             allowPrivateHosts: browser._allowPrivateHosts,
             allowFileAccess: browser._allowFileAccess,
             maxResponseBytes: browser._maxResponseBytes,
+            extraHeaders: browser._extraHeaders,
             signal: this.page._navAbort?.signal,
           });
           child.send({ type: 'fetch-result', id: m.id, status: res.status, body: res.body, headers: Object.fromEntries(res.headers.entries()) });
@@ -142,6 +143,7 @@ export class ScriptProcessSession {
           allowPrivateHosts: browser._allowPrivateHosts,
           allowFileAccess: browser._allowFileAccess,
           maxResponseBytes: browser._maxResponseBytes,
+            extraHeaders: browser._extraHeaders,
         },
         settleMs,
       });

@@ -625,6 +625,12 @@ export function extractText(root) {
     if (node.nodeType === 3) { current += node._text.replace(/\s+/g, ' '); return; }
     if (node.nodeType !== 1 && node.nodeType !== 9) return;
     if (node.nodeType === 1 && SKIP_TEXT_TAGS.has(node.tag)) return;
+    if (node.nodeType === 1 && node.hasAttribute?.('hidden')) return;
+    if (node.nodeType === 1) {
+      const st = (node.getAttribute?.('style') || '').replace(/\s+/g, '').toLowerCase();
+      if (st.includes('display:none') || st.includes('visibility:hidden')) return;
+      if (node.getAttribute?.('aria-hidden') === 'true') return;
+    }
     const isBlock = node.nodeType === 1 && BLOCK.has(node.tag);
     if (isBlock) flush();
     if (node.tag === 'br') { current += '\n'; flush(); return; }

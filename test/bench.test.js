@@ -50,6 +50,16 @@ test('benchCompare: returns Nomad numbers, and Chrome numbers only if tooling ex
   }
 });
 
+test('bench reports memory delta and concurrency throughput when requested', async () => {
+  const r = await bench({ runs: 4, warmup: 1, concurrency: 2 });
+  assert.ok(r.memory && typeof r.memory.deltaBytes === 'number');
+  assert.ok(r.memory.rssAfterBytes >= r.memory.rssBeforeBytes - 50 * 1024 * 1024, 'rss sane');
+  assert.ok(r.concurrency && r.concurrency.tasks === 4 && r.concurrency.concurrency === 2);
+  assert.ok(r.concurrency.pagesPerSec > 0, `pagesPerSec=${r.concurrency.pagesPerSec}`);
+  assert.equal(r.concurrency.errors.length, 0);
+  assert.match(formatBench(r), /pages\/s/);
+});
+
 test('runBench without compare has no compare section', async () => {
   const r = await runBench({ runs: 2, warmup: 0 });
   assert.equal(r.compare, undefined);

@@ -45,3 +45,13 @@ test('package scripts expose check + client tests + bench compare', () => {
   assert.ok(pkg.scripts['bench:compare']?.includes('--compare'));
   assert.equal(pkg.dependencies, undefined, 'Nomad must stay zero-dependency');
 });
+
+test('TypeScript definitions ship and match the public API surface', () => {
+  const pkg = JSON.parse(read('../package.json'));
+  assert.equal(pkg.types, 'types/index.d.ts');
+  const dts = read('../types/index.d.ts');
+  for (const name of ['class Browser', 'class Page', 'class CookieJar', 'function fetchURL', 'interface BrowserOptions', 'scriptIsolation', 'metadata()']) {
+    assert.ok(dts.includes(name), `types/index.d.ts must declare ${name}`);
+  }
+  assert.ok(pkg.files.includes('types'), 'types must be published in the npm package');
+});

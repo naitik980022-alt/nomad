@@ -4,12 +4,14 @@
   "description": "Nomad — the open-source headless browser for AI agents. No UI, no pixels, no Chrome bloat. Boots in around 31 ms and hands agents clean pages over CDP, MCP and a CLI.",
   "type": "module",
   "main": "src/index.js",
+  "types": "types/index.d.ts",
   "bin": {
     "nomad": "bin/nomad.js"
   },
   "files": [
     "bin",
     "src",
+    "types",
     "assets",
     "LICENSE",
     "README.md"

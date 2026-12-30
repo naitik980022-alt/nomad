@@ -17,6 +17,7 @@ before(async () => {
     else if (req.url === '/a') html('<html><head><title>A</title></head><body><a href="/b">to b</a><button>Go</button><input id="i"></body></html>');
     else if (req.url === '/b') html('<html><head><title>B</title></head><body><p>bee</p></body></html>');
     else if (req.url === '/big') html(`<html><head><title>Big</title></head><body><main>${'x'.repeat(80000)}</main></body></html>`);
+    else if (req.url === '/echo') html(`<html><head><title>Echo</title></head><body><main>hdr:${req.headers['x-nomad-test'] || 'none'}</main></body></html>`);
     else { res.writeHead(404); res.end('nope'); }
   });
   await new Promise((r) => fx.listen(0, '127.0.0.1', r));
@@ -121,6 +122,44 @@ test('layout metrics, accessibility tree, screenshot refusal', async () => {
     assert.ok(roles.includes('button'));
     const shot = await cdp.handleCdp({ id: 4, method: 'Page.captureScreenshot', params: {} }, { events: [] });
     assert.ok(shot.error && /no pixel engine/.test(shot.error.message));
+  });
+});
+
+test('unknown CDP methods return protocol errors, not fake success', async () => {
+  await withServer(async (cdp) => {
+    const res = await cdp.handleCdp({ id: 1, method: 'Nope.doesNotExist', params: {} }, { events: [] });
+    assert.equal(res.error.code, -32601);
+    assert.match(res.error.message, /Nope\.doesNotExist/);
+    // Fetch interception is not implemented: it must say so, not silently ack.
+    const fetchRes = await cdp.handleCdp({ id: 2, method: 'Fetch.enable', params: {} }, { events: [] });
+    assert.equal(fetchRes.error.code, -32601);
+    // Harmless startup probes real clients send are acked explicitly.
+    const probe = await cdp.handleCdp({ id: 3, method: 'Performance.enable', params: {} }, { events: [] });
+    assert.deepEqual(probe.result, {});
+  });
+});
+
+test('Page.addScriptToEvaluateOnNewDocument actually runs on navigation (and removal works)', async () => {
+  await withServer(async (cdp) => {
+    const add = await cdp.handleCdp({ id: 1, method: 'Page.addScriptToEvaluateOnNewDocument', params: { source: "document.title = 'injected';" } }, { events: [] });
+    const identifier = add.result.identifier;
+    assert.ok(identifier);
+    await cdp.handleCdp({ id: 2, method: 'Page.navigate', params: { url: base + '/b' } }, { events: [] });
+    let ev = await cdp.handleCdp({ id: 3, method: 'Runtime.evaluate', params: { expression: 'document.title', returnByValue: true } }, { events: [] });
+    assert.equal(ev.result.result.value, 'injected');
+    await cdp.handleCdp({ id: 4, method: 'Page.removeScriptToEvaluateOnNewDocument', params: { identifier } }, { events: [] });
+    await cdp.handleCdp({ id: 5, method: 'Page.navigate', params: { url: base + '/b' } }, { events: [] });
+    ev = await cdp.handleCdp({ id: 6, method: 'Runtime.evaluate', params: { expression: 'document.title', returnByValue: true } }, { events: [] });
+    assert.equal(ev.result.result.value, 'B');
+  });
+});
+
+test('Network.setExtraHTTPHeaders are actually sent', async () => {
+  await withServer(async (cdp) => {
+    await cdp.handleCdp({ id: 1, method: 'Network.setExtraHTTPHeaders', params: { headers: { 'x-nomad-test': 'hello42' } } }, { events: [] });
+    await cdp.handleCdp({ id: 2, method: 'Page.navigate', params: { url: base + '/echo' } }, { events: [] });
+    const ev = await cdp.handleCdp({ id: 3, method: 'Runtime.evaluate', params: { expression: 'document.body.textContent', returnByValue: true } }, { events: [] });
+    assert.match(ev.result.result.value, /hdr:hello42/);
   });
 });
 

@@ -44,6 +44,8 @@ export class Browser {
     this._scriptSettleMs = scriptSettleMs;
     this._maxPages = maxPages;
     this._maxConcurrentNavigations = maxConcurrentNavigations;
+    this._newDocumentScripts = []; // {identifier, source} from CDP Page.addScriptToEvaluateOnNewDocument
+    this._extraHeaders = {}; // from CDP Network.setExtraHTTPHeaders
     this._jar = new CookieJar();
     this._localStorage = new Map();
     this._sessionStorage = new Map();

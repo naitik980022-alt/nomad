@@ -17,7 +17,7 @@ Usage:
   nomad --version                 Print version
 
 fetch options:
-  --dump <format>      html | text | markdown | links   (default html)
+  --dump <format>      html | text | markdown | links | metadata   (default html)
   --selector <css>     Only output the first match
   --eval <js>          Evaluate JS in the page, print result as JSON
   --no-js              Do not run page scripts
@@ -49,6 +49,7 @@ bench options:
   --compare            Also run the identical fixture workload in Chrome
                        (needs puppeteer-core/playwright-core + CHROME_PATH)
   --json               Print machine-readable results
+  --concurrency <n>    Also measure throughput with n parallel workers
   --allow-private      Allow loopback/private --url targets
 `;
 
@@ -111,6 +112,7 @@ export async function main(argv = process.argv.slice(2)) {
         out = dump === 'text' ? page.text()
           : dump === 'markdown' ? page.markdown()
           : dump === 'links' ? JSON.stringify(page.links(), null, 2)
+          : dump === 'metadata' ? JSON.stringify(page.metadata(), null, 2)
           : page.content();
       }
 
@@ -166,8 +168,9 @@ export async function main(argv = process.argv.slice(2)) {
     const compare = hasFlag(rest, ['--compare']);
     const asJson = hasFlag(rest, ['--json']);
     const allowPrivateHosts = hasFlag(rest, ['--allow-private']);
+    const concurrency = parseInt(optValue(rest, ['--concurrency'], '0'), 10) || 0;
     try {
-      const r = await runBench({ runs, url, warmup, compare, allowPrivateHosts });
+      const r = await runBench({ runs, url, warmup, compare, allowPrivateHosts, concurrency });
       if (asJson) console.log(JSON.stringify(r, null, 2));
       else console.log(formatBench(r, { url }));
       return r.bootParseMs === null ? 1 : 0;

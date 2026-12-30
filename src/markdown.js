@@ -6,6 +6,18 @@ import { extractText, querySelectorAllFrom } from './dom.js';
 
 const CHROME_TAGS = new Set(['nav', 'header', 'footer', 'aside', 'form', 'noscript', 'script', 'style', 'button', 'select', 'iframe', 'svg']);
 
+// Hidden content must not leak into extracted research text: `hidden`,
+// inline display:none / visibility:hidden, aria-hidden, <input type=hidden>.
+export function isHiddenNode(node) {
+  if (!node || node.nodeType !== 1) return false;
+  if (typeof node.hasAttribute === 'function' && node.hasAttribute('hidden')) return true;
+  if (node.tag === 'input' && (node.getAttribute?.('type') || '').toLowerCase() === 'hidden') return true;
+  if (node.getAttribute?.('aria-hidden') === 'true') return true;
+  const style = (node.getAttribute?.('style') || '').toLowerCase().replace(/\s+/g, '');
+  if (style.includes('display:none') || style.includes('visibility:hidden')) return true;
+  return false;
+}
+
 export function contentRoot(doc) {
   const main = doc.querySelector('main') || doc.querySelector('article') || doc.querySelector('[role="main"]');
   if (main) return main;
@@ -47,7 +59,7 @@ export function extractAssets(doc, baseUrl = '') {
 function inline(node, baseUrl) {
   if (node.nodeType === 3) return node._text.replace(/\s+/g, ' ');
   if (node.nodeType !== 1) return node.childNodes ? node.childNodes.map((c) => inline(c, baseUrl)).join('') : '';
-  if (CHROME_TAGS.has(node.tag)) return '';
+  if (CHROME_TAGS.has(node.tag) || isHiddenNode(node)) return '';
   switch (node.tag) {
     case 'br': return ' ';
     case 'strong': case 'b': return `**${kids(node, baseUrl).trim()}**`;
@@ -80,7 +92,7 @@ function block(node, baseUrl, out) {
     return;
   }
   if (node.nodeType !== 1) { for (const c of node.childNodes || []) block(c, baseUrl, out); return; }
-  if (CHROME_TAGS.has(node.tag)) return;
+  if (CHROME_TAGS.has(node.tag) || isHiddenNode(node)) return;
 
   const heading = /^h([1-6])$/.exec(node.tag);
   if (heading) { const t = inlineText(node, baseUrl); if (t) out.push(`${'#'.repeat(Number(heading[1]))} ${t}`); return; }
@@ -119,13 +131,18 @@ function block(node, baseUrl, out) {
   }
   if (node.tag === 'table') {
     const rows = querySelectorAllFrom(node, 'tr');
+    const rowCells = rows.map((tr) => tr.children.filter((c) => c.tag === 'td' || c.tag === 'th'));
+    const headerIdx = rowCells.findIndex((cells) => cells.some((c) => c.tag === 'th'));
     const lines = [];
-    rows.forEach((tr, r) => {
-      const cells = tr.children.filter((c) => c.tag === 'td' || c.tag === 'th').map((c) => inlineText(c, baseUrl).replace(/\|/g, '\\|'));
-      if (!cells.length) return;
-      lines.push(`| ${cells.join(' | ')} |`);
-      if (r === 0) lines.push(`| ${cells.map(() => '---').join(' | ')} |`);
-    });
+    const renderRow = (cells) => `| ${cells.map((c) => inlineText(c, baseUrl).replace(/\|/g, '\\|')).join(' | ')} |`;
+    if (headerIdx >= 0) {
+      lines.push(renderRow(rowCells[headerIdx]));
+      lines.push(`| ${rowCells[headerIdx].map(() => '---').join(' | ')} |`);
+      rowCells.forEach((cells, i) => { if (i !== headerIdx && cells.length) lines.push(renderRow(cells)); });
+    } else {
+      // No <th> anywhere: do not invent a header row.
+      for (const cells of rowCells) if (cells.length) lines.push(renderRow(cells));
+    }
     if (lines.length) out.push(lines.join('\n'));
     return;
   }
@@ -166,4 +183,77 @@ export function htmlToMarkdown(doc, baseUrl = '') {
 
 export function htmlToText(doc) {
   return extractText(contentRoot(doc));
+}
+
+function jsonLdEntries(doc) {
+  const entries = [];
+  let scripts = [];
+  try { scripts = querySelectorAllFrom(doc, 'script[type="application/ld+json"]'); } catch { return entries; }
+  for (const s of scripts) {
+    try {
+      const parsed = JSON.parse(s.textContent || '');
+      const push = (v) => { if (v && typeof v === 'object') entries.push(v); };
+      if (Array.isArray(parsed)) parsed.forEach(push);
+      else { push(parsed); if (Array.isArray(parsed?.['@graph'])) parsed['@graph'].forEach(push); }
+    } catch { /* malformed JSON-LD is ignored, never fatal */ }
+  }
+  return entries;
+}
+
+/**
+ * Research metadata for a document: title, description, canonical URL,
+ * headings outline, publication/modification dates, author, language and
+ * word count — all derived strictly from what the page actually contains
+ * (meta tags, <time>, JSON-LD). Missing values are null, never fabricated.
+ */
+export function extractMetadata(doc, baseUrl = '') {
+  const metaName = (name) => {
+    try { return doc.querySelector(`meta[name="${name}"]`)?.getAttribute('content') || null; } catch { return null; }
+  };
+  const metaProp = (prop) => {
+    try { return doc.querySelector(`meta[property="${prop}"]`)?.getAttribute('content') || null; } catch { return null; }
+  };
+  const ld = jsonLdEntries(doc);
+  const ldField = (keys) => {
+    for (const e of ld) for (const k of keys) if (typeof e[k] === 'string' && e[k]) return e[k];
+    return null;
+  };
+  let canonical = null;
+  try {
+    const raw = doc.querySelector('link[rel="canonical"]')?.getAttribute('href');
+    if (raw) canonical = new URL(raw, baseUrl).href;
+  } catch { canonical = null; }
+  let timeDatetime = null;
+  try { timeDatetime = doc.querySelector('time[datetime]')?.getAttribute('datetime') || null; } catch { /* ignore */ }
+  let author = metaName('author') || metaProp('article:author');
+  if (!author) {
+    for (const e of ld) {
+      const a = e.author;
+      if (typeof a === 'string' && a) { author = a; break; }
+      if (a && typeof a === 'object' && typeof a.name === 'string') { author = a.name; break; }
+    }
+  }
+  const headings = [];
+  try {
+    for (const h of querySelectorAllFrom(contentRoot(doc), 'h1,h2,h3,h4,h5,h6')) {
+      const text = h.textContent.replace(/\s+/g, ' ').trim();
+      if (text) headings.push({ level: Number(h.tag[1]), text });
+    }
+  } catch { /* headings are best-effort */ }
+  let wordCount = 0;
+  try {
+    const words = extractText(contentRoot(doc)).split(/\s+/).filter(Boolean);
+    wordCount = words.length;
+  } catch { /* ignore */ }
+  return {
+    title: doc.title || null,
+    description: metaName('description') || metaProp('og:description'),
+    canonical,
+    language: doc.documentElement?.getAttribute?.('lang') || null,
+    publishedDate: metaProp('article:published_time') || metaName('date') || metaName('publishdate') || timeDatetime || ldField(['datePublished']),
+    modifiedDate: metaProp('article:modified_time') || metaName('last-modified') || ldField(['dateModified']),
+    author,
+    headings,
+    wordCount,
+  };
 }

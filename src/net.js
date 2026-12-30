@@ -419,6 +419,7 @@ export async function fetchURL(url, {
   allowPrivateHosts = false,
   allowFileAccess = false,
   maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
+  extraHeaders = null,
   maxRedirects = 10,
   signal = undefined,
 } = {}) {
@@ -485,6 +486,11 @@ export async function fetchURL(url, {
       'accept-language': 'en-US,en;q=0.9',
       'accept-encoding': 'identity',
     };
+    if (extraHeaders && typeof extraHeaders === 'object') {
+      for (const [k, v] of Object.entries(extraHeaders)) {
+        if (typeof v === 'string' && v && k.toLowerCase() !== 'cookie' && k.toLowerCase() !== 'host') headers[k.toLowerCase()] = v;
+      }
+    }
     const cookie = jar ? jar.headerFor(current) : '';
     if (cookie) headers.cookie = cookie;
 
