@@ -6,5 +6,6 @@ export { htmlToMarkdown, htmlToText, extractLinks, extractMetadata } from './mar
 export { CookieJar, fetchURL, isTracker, DEFAULT_USER_AGENT, DEFAULT_MAX_RESPONSE_BYTES, BlockedUrlError, assertSafeUrl, isPrivateHostname, isPrivateIPv4, isPrivateIPv6 } from './net.js';
 export { searchWeb, parseDDGResults } from './search.js';
 export { crawl } from './crawler.js';
+export { readDocument, extractPdfText } from './document.js';
 export { createCdpServer } from './cdp.js';
 export { createMcpHandler, MCP_TOOLS } from './mcp.js';
