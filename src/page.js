@@ -5,6 +5,7 @@
 import { parseHTML, serializeNode } from './dom.js';
 import { fetchURL, isTracker } from './net.js';
 import { createSandboxContext, runPageScripts, evaluateInContext } from './sandbox.js';
+import { ScriptProcessSession } from './process-sandbox.js';
 import { htmlToMarkdown, htmlToText, extractLinks, extractAssets } from './markdown.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -32,11 +33,109 @@ export class Page {
     this._navDepth = 0;
     this._navAbort = null;
     this._slotHeld = false;
+    this._processSession = null;
+  }
+
+  _scriptSession() {
+    if (!this._processSession) this._processSession = new ScriptProcessSession(this);
+    return this._processSession;
   }
 
   _assertOpen() {
     if (this._closed) throw new Error('Page is closed');
     if (this._browser._closed) throw new Error('Browser is closed');
+  }
+
+  // Collect runnable scripts exactly as the vm path does (same type/tracker
+  // filtering), fetching external bodies in the parent through the
+  // validated transport so the child process never touches the network.
+  async _collectScripts() {
+    const scripts = [];
+    const errors = [];
+    for (const script of this._document.querySelectorAll('script')) {
+      const src = script.getAttribute('src');
+      const type = (script.getAttribute('type') || '').trim();
+      if (type && !['text/javascript', 'application/javascript', 'module', 'text/ecmascript'].includes(type)) continue;
+      try {
+        if (src) {
+          if (!this._browser._externalScripts) continue;
+          const abs = new URL(src, this._url).href;
+          if (this._browser._blockTrackers && isTracker(abs)) continue;
+          const res = await fetchURL(abs, {
+            userAgent: this._browser._userAgent,
+            jar: this._browser._jar,
+            blockTrackers: this._browser._blockTrackers,
+            timeoutMs: this._browser._timeoutMs,
+            allowPrivateHosts: this._browser._allowPrivateHosts,
+            allowFileAccess: this._browser._allowFileAccess,
+            maxResponseBytes: this._browser._maxResponseBytes,
+            signal: this._navAbort?.signal,
+          });
+          if (res.status >= 200 && res.status < 300 && res.body) scripts.push({ src: abs, code: res.body });
+        } else {
+          const code = script.textContent;
+          if (code && code.trim()) scripts.push({ src: `${this._url}#inline-script`, code });
+        }
+      } catch (err) {
+        errors.push({ src: src || '(inline)', message: String(err?.message || err) });
+      }
+    }
+    return { scripts, errors };
+  }
+
+  _applyScriptSnapshot(result) {
+    if (result.html) {
+      const prevDoc = this._document;
+      this._document = parseHTML(result.html);
+      // Preserve agent-registered listeners across the snapshot reparse:
+      // if both trees have identical element structure, copy _listeners
+      // pairwise by document order. (Page-script listeners live in the
+      // child process and are unaffected.)
+      try {
+        const collect = (root) => {
+          const out = [];
+          const walk = (n) => { if (n.nodeType === 1) out.push(n); for (const c of n.childNodes || []) walk(c); };
+          walk(root);
+          return out;
+        };
+        const oldEls = collect(prevDoc);
+        const newEls = collect(this._document);
+        if (oldEls.length === newEls.length && oldEls.every((el, i) => el.tag === newEls[i].tag)) {
+          oldEls.forEach((el, i) => {
+            if (el._listeners && Object.keys(el._listeners).length) {
+              newEls[i]._listeners = { ...newEls[i]._listeners, ...el._listeners };
+            }
+          });
+        }
+      } catch { /* listeners are best-effort across snapshots */ }
+    }
+    if (result.storage) {
+      this._browser._localStorage.clear();
+      for (const [k, v] of result.storage.local || []) this._browser._localStorage.set(k, v);
+      this._browser._sessionStorage.clear();
+      for (const [k, v] of result.storage.session || []) this._browser._sessionStorage.set(k, v);
+    }
+    for (const c of result.cookieWrites || []) this._browser._jar.set(c.name, c.value, c.domain || '');
+    this._pendingNavigation = result.pendingNavigation || null;
+    this._context = null; // vm context (if any) belonged to the pre-snapshot document
+  }
+
+  _findByOuterHTML(html) {
+    if (!html) return null;
+    const walk = (node) => {
+      if (node.nodeType === 1 && (node.outerHTML || '') === html) return node;
+      for (const c of node.childNodes || []) { const hit = walk(c); if (hit) return hit; }
+      return null;
+    };
+    return walk(this._document);
+  }
+
+  async _runScriptsProcess() {
+    const { scripts, errors } = await this._collectScripts();
+    if (!scripts.length) { this._scriptErrors = errors; return; }
+    const result = await this._scriptSession().run({ mode: 'scripts', scripts, settleMs: this._browser._scriptSettleMs });
+    this._applyScriptSnapshot(result);
+    this._scriptErrors = [...errors, ...(result.errors || [])];
   }
 
   async goto(url, { waitUntil = 'load' } = {}) {
@@ -92,8 +191,12 @@ export class Page {
       let scriptsMs = 0;
       if (this._browser._js) {
         const tScripts = performance.now();
-        this._context = createSandboxContext(this, { userAgent: this._browser._userAgent });
-        this._scriptErrors = await runPageScripts(this, { external: this._browser._externalScripts });
+        if (this._browser._scriptIsolation === 'process') {
+          await this._runScriptsProcess();
+        } else {
+          this._context = createSandboxContext(this, { userAgent: this._browser._userAgent });
+          this._scriptErrors = await runPageScripts(this, { external: this._browser._externalScripts });
+        }
         scriptsMs = performance.now() - tScripts;
         if (superseded()) throw abortError();
         if (this._pendingNavigation) {
@@ -151,9 +254,27 @@ export class Page {
   async evaluate(expression) {
     this._assertOpen();
     if (!this._browser._js) throw new Error('JavaScript is disabled on this browser (js: false)');
-    if (!this._context) this._context = createSandboxContext(this, { userAgent: this._browser._userAgent });
-    const result = evaluateInContext(this._context, expression);
-    const value = result && typeof result.then === 'function' ? await result : result;
+    let value;
+    if (this._browser._scriptIsolation === 'process') {
+      const exprSrc = typeof expression === 'function' ? `(${expression.toString()})()` : String(expression);
+      const result = await this._scriptSession().run({ mode: 'evaluate', expression: exprSrc, settleMs: this._browser._scriptSettleMs });
+      this._applyScriptSnapshot(result);
+      if (result.resultError) {
+        const err = new Error(result.resultError.message);
+        err.name = result.resultError.name || 'Error';
+        throw err;
+      }
+      value = result.result;
+      if (value && typeof value === 'object' && typeof value.__nomadNodeHtml === 'string') {
+        value = this._findByOuterHTML(value.__nomadNodeHtml);
+      } else if (value && typeof value === 'object' && '__nomadUnserializable' in value) {
+        value = undefined;
+      }
+    } else {
+      if (!this._context) this._context = createSandboxContext(this, { userAgent: this._browser._userAgent });
+      const result = evaluateInContext(this._context, expression);
+      value = result && typeof result.then === 'function' ? await result : result;
+    }
     // Scripts that click anchors / call location.assign during evaluate get
     // their navigation, as in a real browser. Failures don't fail evaluate.
     if (this._pendingNavigation && !this._closed) {
@@ -169,6 +290,23 @@ export class Page {
 
   async click(selector) {
     this._assertOpen();
+    if (this._browser._scriptIsolation === 'process') {
+      // Dispatch in the child (where page listeners live), then consume any
+      // resulting navigation on the parent snapshot.
+      const result = await this._scriptSession().run({ mode: 'act', action: { kind: 'click', selector }, settleMs: this._browser._scriptSettleMs });
+      this._applyScriptSnapshot(result);
+      if (result.actError) throw new Error(result.actError);
+      // Bridge: listeners the *agent* registered on snapshot elements live
+      // only on the parent copy; page-script listeners already fired in
+      // the child. Dispatching here fires the agent's listeners exactly once.
+      try { const pel = this.$(selector); if (pel) pel.dispatchEvent({ type: 'click', target: pel }); } catch { /* ignore */ }
+      if (this._pendingNavigation) {
+        const next = this._pendingNavigation;
+        this._pendingNavigation = null;
+        await this.goto(new URL(next, this._url).href);
+      }
+      return true;
+    }
     const el = this.$(selector);
     if (!el) throw new Error(`No element matches selector: ${selector}`);
     el.click();
@@ -187,6 +325,17 @@ export class Page {
 
   async fill(selector, text) {
     this._assertOpen();
+    if (this._browser._scriptIsolation === 'process') {
+      const result = await this._scriptSession().run({ mode: 'act', action: { kind: 'fill', selector, text: String(text) }, settleMs: this._browser._scriptSettleMs });
+      this._applyScriptSnapshot(result);
+      if (result.actError) throw new Error(result.actError);
+      const el = this.$(selector);
+      if (!el) throw new Error(`No element matches selector: ${selector}`);
+      // Fire agent-registered listeners on the snapshot copy (see click()).
+      el.dispatchEvent({ type: 'input', target: el });
+      el.dispatchEvent({ type: 'change', target: el });
+      return true;
+    }
     const el = this.$(selector);
     if (!el) throw new Error(`No element matches selector: ${selector}`);
     el.value = String(text);
@@ -239,6 +388,7 @@ export class Page {
     try { this._navAbort?.abort(); } catch { /* ignore */ }
     for (const t of this._timers) { try { clearTimeout(t); clearInterval(t); } catch { /* ignore */ } }
     this._timers.clear();
+    if (this._processSession) { try { this._processSession.close(); } catch { /* ignore */ } this._processSession = null; }
     this._context = null;
     this._browser._pages.delete(this);
   }

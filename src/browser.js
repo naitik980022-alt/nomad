@@ -20,6 +20,11 @@ export class Browser {
     // guard). Opt in only when the caller explicitly intends local files.
     allowFileAccess = false,
     maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
+    // Page-script isolation: 'process' (default) runs scripts in a
+    // restricted child process; 'vm' is the legacy in-process mode, kept
+    // for CDP object identity and as an explicit opt-out. See SECURITY.md.
+    scriptIsolation = 'process',
+    scriptSettleMs = 500,
     // Resource limits (0 = unlimited). Defaults bound runaway agents.
     maxPages = 32,
     maxConcurrentNavigations = 8,
@@ -32,6 +37,11 @@ export class Browser {
     this._allowPrivateHosts = allowPrivateHosts;
     this._allowFileAccess = allowFileAccess;
     this._maxResponseBytes = maxResponseBytes;
+    if (!['process', 'vm'].includes(scriptIsolation)) {
+      throw new Error(`scriptIsolation must be 'process' or 'vm', got: ${scriptIsolation}`);
+    }
+    this._scriptIsolation = scriptIsolation;
+    this._scriptSettleMs = scriptSettleMs;
     this._maxPages = maxPages;
     this._maxConcurrentNavigations = maxConcurrentNavigations;
     this._jar = new CookieJar();

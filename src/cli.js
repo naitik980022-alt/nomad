@@ -27,6 +27,8 @@ fetch options:
   --proxy <url>        Accepted for compatibility; see docs (proxy pools are a cloud concern)
   --allow-private      Allow loopback/private hosts (local dev only; SSRF guard off)
   --allow-file         Allow explicit file:// URLs (denied by default)
+  --vm-scripts         Run page JS in-process (vm) instead of the default
+                       restricted child process (faster, weaker boundary)
   -o, --output <file>  Write to file instead of stdout
   -q, --quiet          Suppress the timing line on stderr
 
@@ -88,7 +90,7 @@ export async function main(argv = process.argv.slice(2)) {
     const proxy = optValue(rest, ['--proxy'], null);
     if (proxy) console.error(`nomad: warning — --proxy is accepted but not applied by this build (use a proxy-aware transport in front of Nomad, or Nomad Cloud). Proxy ignored: ${proxy}`);
 
-    const browser = new Browser({ userAgent: ua, js: jsEnabled, timeoutMs: timeoutSec * 1000, allowPrivateHosts: hasFlag(rest, ['--allow-private']), allowFileAccess: hasFlag(rest, ['--allow-file']) });
+    const browser = new Browser({ userAgent: ua, js: jsEnabled, timeoutMs: timeoutSec * 1000, allowPrivateHosts: hasFlag(rest, ['--allow-private']), allowFileAccess: hasFlag(rest, ['--allow-file']), scriptIsolation: hasFlag(rest, ['--vm-scripts']) ? 'vm' : 'process' });
     try {
       const bootStart = performance.now();
       const page = await browser.newPage();
@@ -129,7 +131,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (command === 'serve') {
     const port = parseInt(optValue(rest, ['--port', '-p'], '9222'), 10) || 9222;
     const host = optValue(rest, ['--host'], '127.0.0.1');
-    const cdp = createCdpServer({ port, host, browserOptions: { allowPrivateHosts: hasFlag(rest, ['--allow-private']) } });
+    const cdp = createCdpServer({ port, host, browserOptions: { allowPrivateHosts: hasFlag(rest, ['--allow-private']), scriptIsolation: hasFlag(rest, ['--process-scripts']) ? 'process' : 'vm' } });
     const info = await cdp.listen(port, host);
     console.log(`nomad ${NOMAD_VERSION} listening on ${info.url} (booted in ${Math.round(info.bootMs)}ms)`);
     console.log(`  CDP discovery:  ${info.url}/json/version`);
@@ -145,7 +147,7 @@ export async function main(argv = process.argv.slice(2)) {
     const useHttp = hasFlag(rest, ['--http']);
     if (useHttp) {
       const port = parseInt(optValue(rest, ['--port'], '3000'), 10) || 3000;
-      const info = await startMcpHttp({ port, browserOptions: { allowPrivateHosts: hasFlag(rest, ['--allow-private']) } });
+      const info = await startMcpHttp({ port, browserOptions: { allowPrivateHosts: hasFlag(rest, ['--allow-private']), scriptIsolation: hasFlag(rest, ['--vm-scripts']) ? 'vm' : 'process' } });
       console.log(`nomad mcp listening on ${info.url}`);
       const shutdown = async () => { info.server.close(() => process.exit(0)); };
       process.on('SIGINT', shutdown);
@@ -153,7 +155,7 @@ export async function main(argv = process.argv.slice(2)) {
       return new Promise(() => {});
     }
     if (hasFlag(rest, ['--help', '-h'])) { console.log(HELP); return 0; }
-    startMcpStdio({ allowPrivateHosts: hasFlag(rest, ['--allow-private']) });
+    startMcpStdio({ allowPrivateHosts: hasFlag(rest, ['--allow-private']), scriptIsolation: hasFlag(rest, ['--vm-scripts']) ? 'vm' : 'process' });
     return new Promise(() => {});
   }
 

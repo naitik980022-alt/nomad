@@ -102,7 +102,11 @@ function cdpNode(node, ids, depth) {
 export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOptions = {} } = {}) {
   const startedAt = performance.now();
   let bootMsFinal = 0;
-  const browser = new Browser(browserOptions);
+  // CDP needs in-process object identity (remote handles, callFunctionOn
+  // `this`, live DOM nodes), so the CDP server defaults to vm isolation.
+  // Pass browserOptions.scriptIsolation: 'process' to trade that for the
+  // stronger boundary (evaluate results limited to serializable values).
+  const browser = new Browser({ scriptIsolation: 'vm', ...browserOptions });
   // Multi-target model: each CDP target owns its own Page (previously one
   // global page shared by every target/session). The first target keeps the
   // historical id for compatibility with existing clients/tests.
