@@ -1,8 +1,8 @@
 # Security policy
 
-Nomad executes real, untrusted JavaScript from arbitrary web pages (in a
-sandboxed VM) and fetches arbitrary URLs. We take reports seriously and
-appreciate responsible disclosure.
+Nomad executes real, untrusted JavaScript from arbitrary web pages (by
+default in a restricted child process; see below) and fetches arbitrary
+URLs. We take reports seriously and appreciate responsible disclosure.
 
 ## Reporting a vulnerability
 
@@ -31,19 +31,27 @@ disclosure timeline with you.
   are in scope, as are escapes from configured timeouts/resource limits
   (`maxPages`, `maxConcurrentNavigations`, script timeouts).
 - Known residual risks, documented honestly:
-  - The DNS check narrows but cannot fully close the resolve-vs-connect
-    TOCTOU (rebinding) with a stock `fetch`: an attacker-controlled DNS
-    server could answer public during the check and private at connect
-    time. Deployments that must withstand hostile DNS should additionally
-    egress-filter at the network layer.
-  - Node's `vm` is a containment aid, not a hardened boundary: page
-    scripts run arbitrary JS (including `eval`/`Function`, which
-    Playwright's in-page utility requires) with DOM/storage access, but
-    no Node builtins (`process`, `require`, `Buffer`) are exposed and
-    WASM code generation is disabled. Assume a sufficiently hostile page
-    may find a `vm` escape; run Nomad with least privilege (unprivileged
+  - Script isolation (default `process` mode): page scripts run in a
+    spawned child process with an empty environment, a tmpdir cwd,
+    parent-mediated network fetch, and — on Node ≥ 22 — the Node
+    permission model (fs reads limited to `src/`, no fs writes, no child
+    processes). Inside that worker scripts still run in a Node `vm`
+    context; a `vm` escape reaches the *worker's* Node APIs, which the
+    permission model and empty env are there to neuter. This is a strong
+    process boundary, not an OS jail (no seccomp/namespace sandbox): on
+    Node < 22 the permission model is unavailable and the boundary
+    relies on process separation + empty env alone. `scriptIsolation:
+    'vm'` (and the CDP server's default, needed for remote-object
+    identity) removes the process boundary entirely — Node documents
+    `vm` as not a security boundary. Assume a sufficiently hostile page
+    may escape any of these; run Nomad with least privilege (unprivileged
     user, read-only filesystem where possible, no host secrets in env).
-  - `file://` reads are allowed for explicitly requested local URLs (by
-    design, for local tooling) — never expose the CLI/MCP/CDP servers to
-    untrusted callers with filesystem access you care about.
+  - DNS destinations are pinned: each hop resolves once, every resolved
+    address is validated, and the connection is made to those validated
+    IPs (Host/SNI preserved), closing the rebinding TOCTOU. Egress
+    filtering at the network layer is still recommended for defence in
+    depth.
+  - `file://` reads are denied by default; the explicit opt-in
+    (`allowFileAccess` / `--allow-file`) re-enables them for local
+    tooling — never expose servers with it enabled to untrusted callers.
 - Treat fetched content as untrusted input, as with any browser.

@@ -28,6 +28,7 @@ Client config (see `examples/mcp.json`):
 | `browser_snapshot` | Page as text / markdown / HTML (text default) |
 | `browser_markdown` | Clean markdown of the live page |
 | `browser_links` | `[{text, href}]` for the live page |
+| `browser_metadata` | Research metadata (canonical, dates, author, headings) + provenance (final URL, status, fetch time) |
 | `browser_evaluate` | Run a JS expression in the page |
 | `browser_click` | Click first match of a CSS selector |
 | `browser_fill` | Set an input/textarea value by selector |

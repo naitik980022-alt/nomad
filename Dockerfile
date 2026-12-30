@@ -6,11 +6,13 @@ COPY package.json ./
 COPY bin ./bin
 COPY src ./src
 COPY bench ./bench
+COPY scripts ./scripts
+COPY types ./types
 COPY assets ./assets
 COPY LICENSE README.md ./
 
 # Zero runtime dependencies: nothing to install.
-RUN node --check bin/nomad.js && node --check src/cli.js
+RUN node scripts/check.js
 
 EXPOSE 9222 3000
 USER node

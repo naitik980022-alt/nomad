@@ -6,7 +6,7 @@
 
 **Browsers were built for humans. Nomad isn't.**
 Agents don't need windows, tabs, toolbars — or pixels they'll never look at.
-They need the web, fast. Nomad boots in **around 31 ms**, renders **zero pixels**,
+They need the web, fast. Nomad boots in **tens of milliseconds**, renders **zero pixels**,
 and hands your agent clean pages over CDP, MCP, HTTP, a CLI, and a library API.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
@@ -33,7 +33,7 @@ Nomad keeps only what machines need: fetch, parse, run the page's JavaScript, re
 
 | | Nomad | Headless Chrome |
 |---|---|---|
-| Warm boot to parsed page | **~31 ms** (CLI) · ~1 ms in-process | ~1–2 s cold start |
+| Warm boot to parsed page | **tens of ms** (CLI, default process isolation) · ~1 ms in-process (vm mode) | ~1–2 s cold start |
 | Pixels rendered | **0 — by design** | Full pipeline |
 | Install | Zero dependencies | 300+ MB |
 | Agent output | Markdown / text / links built in | DIY extraction |
@@ -143,10 +143,10 @@ Reference machine (Apple Silicon, Node 22, median of 15–20 runs):
 | Measure | Nomad |
 |---|---|
 | Session boot (`new Browser()` + `newPage()`) | ~0.003 ms |
-| Boot + parse ~200-node page + read title/text/links | **~1.1 ms** |
-| Warm CLI invocation → parsed page (process start included) | **~31 ms class** (34.7 ms median measured on Node 22; 15.7 ms under Bun) |
+| Boot + parse ~200-node page + read title/text/links | **~32 ms** default (process-isolated scripts) · **~1.1 ms** with `scriptIsolation: 'vm'` |
+| Warm CLI invocation → parsed page with scripts (process start included) | **~66 ms median** measured on Node 22 (median of 7); scriptless pages avoid the script-process spawn |
 
-Methodology, honestly: the headline "~31 ms" is a warm CLI call (spawn → agent-readable page, local fixture). In-process boots are ~1 ms class. **Network latency is never folded into the boot number** — `--url` fetches are timed and reported separately. Headless Chrome cold-start is typically ~1–2 s before first load; Obscura's published session start is <50 ms. Full protocol in [`docs/benchmarks.md`](docs/benchmarks.md). Identical-workload check on the reference machine (cold browser start → fixture page → read, median): Chrome ~277 ms vs Nomad ~2.6 ms — reproduce with `npm run bench:compare`.
+Methodology, honestly: since 0.3.0 the default script-isolation mode spawns a restricted child process per page, and the numbers above include that spawn where scripts exist (scriptless pages skip it). `scriptIsolation: 'vm'` reproduces the older ~1 ms in-process figure at the cost of the weaker boundary — the tradeoff is explicit, not hidden. Session boot alone remains sub-millisecond class (0.003–0.01 ms). **Network latency is never folded into the boot number** — `--url` fetches are timed and reported separately. Headless Chrome cold-start is typically ~1–2 s before first load; Obscura's published session start is <50 ms. Full protocol in [`docs/benchmarks.md`](docs/benchmarks.md). Identical-workload check on the reference machine (cold browser start → fixture page → read, median): Chrome ~277 ms vs Nomad ~2.6 ms in vm mode — reproduce current numbers with `npm run bench:compare` (`--compare` uses the default isolation mode).
 
 ## Architecture
 
@@ -158,15 +158,16 @@ CLI / MCP / CDP+HTTP             src/cli.js · src/mcp.js · src/cdp.js
    Page ── goto · click · fill · evaluate · extract    src/page.js
         ├── DOM parser + selectors                      src/dom.js
         ├── JS sandbox (vm + window shim)               src/sandbox.js
-        ├── network: fetch · cookies · tracker block    src/net.js
-        └── output: markdown · text · links             src/markdown.js
+        ├── script process (restricted child)           src/process-sandbox.js · src/script-worker.js
+        ├── network: pinned fetch · cookies · SSRF      src/net.js
+        └── output: markdown · text · links · metadata  src/markdown.js
 ```
 
-No browser process, no renderer, zero dependencies. A session is a cookie jar, a storage map and a Page — booting one is object allocation, not process management.
+No renderer, zero dependencies. A session is a cookie jar, a storage map and a Page; page scripts run in a restricted child process by default (see `SECURITY.md`), so booting a session is object allocation plus one short-lived worker per scripted page.
 
 ## Deliberately not included (yet)
 
-A rasteriser and screenshots, PDF export, WebGL, video decoding, font shaping, extensions, pixel-perfect layout. Each is a tax agents pay on every run for features they never use. Need pixels? Chrome and Obscura are excellent. Nomad's roadmap adds an *opt-in* renderer for jobs that truly need one — without slowing the 99% that don't. Page JavaScript runs in a `vm` sandbox (DOM writes, storage, beacons work; full V8/browser-API fidelity doesn't) — treat pages as untrusted input, as with any browser.
+A rasteriser and screenshots, PDF export, WebGL, video decoding, font shaping, extensions, pixel-perfect layout. Each is a tax agents pay on every run for features they never use. Need pixels? Chrome and Obscura are excellent. Nomad's roadmap adds an *opt-in* renderer for jobs that truly need one — without slowing the 99% that don't. Page JavaScript runs in a restricted child process by default (empty env, parent-mediated network, Node permission model on ≥22; DOM writes, storage, beacons work; full V8/browser-API fidelity doesn't) — treat pages as untrusted input, as with any browser. Opting into `scriptIsolation: 'vm'` (the CDP server default, for remote-object identity) weakens that boundary to a `vm` context: Node documents `vm` as not a security boundary.
 
 ## Roadmap
 

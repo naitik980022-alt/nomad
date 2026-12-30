@@ -1,12 +1,12 @@
 # Introduction
 
-Nomad is an open-source headless browser for AI agents and automation. It fetches pages, parses them into a DOM, runs their JavaScript in a sandbox, and returns clean content — markdown, text, links or HTML — over CDP, MCP, HTTP, a CLI, or a library API. There is no window and no rendering pipeline, which is exactly why it boots in **around 31 ms** (warm CLI → parsed page) instead of seconds.
+Nomad is an open-source headless browser for AI agents and automation. It fetches pages, parses them into a DOM, runs their JavaScript in a sandbox, and returns clean content — markdown, text, links or HTML — over CDP, MCP, HTTP, a CLI, or a library API. There is no window and no rendering pipeline, which is why it boots in **tens of milliseconds** even with its default process-isolated script execution.
 
 **The one-sentence version:** agents don't need an interface, they need speed — Nomad deletes everything built for human eyeballs and keeps everything built for reading the web.
 
 | Metric | Nomad | Headless Chrome |
 |---|---|---|
-| Warm boot to parsed page | ~31 ms (CLI) · ~1 ms in-process | ~1–2 s cold start |
+| Warm boot to parsed page | tens of ms (CLI) · ~1 ms in-process (vm mode) | ~1–2 s cold start |
 | Pixels rendered | 0 — by design | Full pipeline |
 | Install | Zero dependencies | 300+ MB |
 | Agent output | Markdown / text / links built in | DIY extraction |

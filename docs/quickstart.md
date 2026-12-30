@@ -36,7 +36,9 @@ await page.waitForSelector('#ready');
 await browser.close();               // state discarded
 ```
 
-Each `Browser` owns its cookie jar and storage — sessions never share state. Trackers are blocked by default. `page.screenshot()` throws by design (no pixel engine); use `markdown()`/`text()`/`content()`.
+Each `Browser` owns its cookie jar and storage — sessions never share state. Trackers are blocked by default. `page.screenshot()` throws by design (no pixel engine); use `markdown()`/`text()`/`content()`. Research output: `page.metadata()` returns canonical/dates/author/headings plus provenance (final URL, status, fetch time).
+
+Security defaults: page scripts run in a restricted child process (`scriptIsolation: 'process'`; `'vm'` opts back in-process). Private/loopback hosts are blocked (opt in: `allowPrivateHosts: true` / `--allow-private`); `file://` is denied (opt in: `allowFileAccess: true` / `--allow-file`); responses are capped at 10 MiB by default (`maxResponseBytes`). See `SECURITY.md` and `docs/audit.md`.
 
 ## Python (zero installs)
 

@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nomad — Headless browser for AI agents. No UI. Just internet.</title>
-<meta name="description" content="Nomad is the open-source headless browser built for AI agents, not eyeballs. Boots in around 31 ms, renders zero pixels, and hands agents clean pages over CDP, MCP and a CLI.">
+<meta name="description" content="Nomad is the open-source headless browser built for AI agents, not eyeballs. Boots in tens of milliseconds, renders zero pixels, and hands agents clean pages over CDP, MCP and a CLI.">
 <meta property="og:title" content="Nomad — the headless browser for AI agents">
-<meta property="og:description" content="Agents don't need windows, tabs or toolbars. They need the web, fast. Nomad boots in ~31 ms and skips the interface entirely.">
+<meta property="og:description" content="Agents don't need windows, tabs or toolbars. They need the web, fast. Nomad boots in tens of ms and skips the interface entirely.">
 <meta property="og:type" content="website">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/styles.css">
@@ -43,7 +43,7 @@
       <span class="eyebrow"><span class="pulse"></span> Open-source headless browser for AI agents</span>
       <h1>Browsers were built for humans.<br><span class="accent">Nomad isn't.</span></h1>
       <p class="sub">Agents don't need windows, tabs, toolbars — or pixels they'll never look at.
-        They need <strong>the web, fast</strong>. Nomad boots in <strong>around 31&nbsp;ms</strong>,
+        They need <strong>the web, fast</strong>. Nomad boots in <strong>tens of milliseconds</strong>,
         strips away the entire interface, and hands your agent clean, readable pages over CDP, MCP and a CLI.</p>
       <div class="hero-ctas">
         <a class="btn btn-ember" href="docs.html#installation">Start wandering — it's free</a>
@@ -64,7 +64,7 @@
 <span class="term-line" style="animation-delay:.8s"><span class="t-ember"># Example Domain</span></span>
 <span class="term-line" style="animation-delay:1.05s">This domain is for use in documentation examples…</span>
 <span class="term-line" style="animation-delay:1.4s"><span class="t-ok">✓ parsed · scripts run · nav, footer &amp; trackers stripped</span></span>
-<span class="term-line" style="animation-delay:1.7s"><span class="t-cmd">$ nomad bench</span>  <span class="t-dim">→ boot + parse ≈ 1 ms in-process · ~31 ms warm CLI</span> <span class="cursor"></span></span></pre>
+<span class="term-line" style="animation-delay:1.7s"><span class="t-cmd">$ nomad bench</span>  <span class="t-dim">→ boot ≈0.01 ms · boot+parse ~32 ms process-isolated (~1 ms vm)</span> <span class="cursor"></span></span></pre>
       </div>
     </div>
   </div>
@@ -72,7 +72,7 @@
   <!-- stats -->
   <div class="wrap" style="padding-top:56px; padding-bottom:8px;">
     <div class="hero-stats">
-      <div class="stat"><div class="num">~<span data-count="31">31</span><span class="unit">ms</span></div><div class="lbl">Warm boot to parsed page</div></div>
+      <div class="stat"><div class="num">~<span data-count="66">66</span><span class="unit">ms</span></div><div class="lbl">Warm boot to parsed page</div></div>
       <div class="stat"><div class="num"><span data-count="0">0</span></div><div class="lbl">Pixels rendered, ever</div></div>
       <div class="stat"><div class="num">~<span data-count="1">1</span><span class="unit">ms</span></div><div class="lbl">In-process boot + parse</div></div>
       <div class="stat"><div class="num">CDP<span class="unit">+</span>MCP</div><div class="lbl">Two protocols, one binary</div></div>
@@ -112,7 +112,7 @@
         <p class="lede">Nomad keeps only what machines need: fetch, parse, run the page's JavaScript, and hand back clean content. Faster, cheaper, and safer than Chrome — with none of the rewrites.</p>
       </div>
       <div class="card-grid grid-4">
-        <div class="card reveal"><div class="big-metric">~31<span class="unit">ms</span></div><h3>Boot on demand</h3><p>A warm <span class="mono">nomad fetch</span> goes from invocation to parsed page in around thirty milliseconds — not seconds. In-process, boot + parse is a ~1&nbsp;ms affair.</p></div>
+        <div class="card reveal"><div class="big-metric">~66<span class="unit">ms</span></div><h3>Boot on demand</h3><p>A warm <span class="mono">nomad fetch</span> goes from invocation to parsed page in tens of milliseconds — not seconds. Boot + parse is ~32&nbsp;ms with default process-isolated scripts (~1&nbsp;ms in vm mode).</p></div>
         <div class="card reveal"><div class="big-metric">0<span class="unit">px</span></div><h3>Zero interface</h3><p>No windows, no tabs, no rendering pipeline, no pixels. Nomad returns markdown, text, links and DOM — the formats agents actually reason over.</p></div>
         <div class="card reveal"><div class="big-metric">100<span class="unit">%</span></div><h3>Clean every time</h3><p>Every session is a fresh sandbox: its own cookies, storage and state. Nothing shared, nothing leaked, runs fully reproducible.</p></div>
         <div class="card reveal"><div class="big-metric">CDP<span class="unit">·MCP</span></div><h3>Keep your stack</h3><p>Playwright &amp; Puppeteer over CDP, agent-native tools over MCP, plus a CLI and HTTP API. Point your existing code at Nomad and go.</p></div>
@@ -200,7 +200,7 @@ md = subprocess.<span class="fn">run</span>(
     <div class="wrap">
       <div class="section-head reveal">
         <p class="sec-label">04 — Speed, honestly</p>
-        <h2>~31 ms to a parsed page.</h2>
+        <h2>Tens of ms to a parsed page.</h2>
         <p class="lede">That's a warm <span class="mono">nomad fetch</span> — process start to agent-readable page. In a long-lived process it's faster still. And the network? Billed to the network, never hidden inside our number.</p>
       </div>
 
@@ -212,8 +212,8 @@ md = subprocess.<span class="fn">run</span>(
         </div>
         <div class="bar-row">
           <div class="bar-name">Nomad CLI<small>warm invocation → parsed page</small></div>
-          <div class="bar-track"><div class="bar-fill nomad" data-width="2.5%"></div></div>
-          <div class="bar-val">~31 ms</div>
+          <div class="bar-track"><div class="bar-fill nomad" data-width="3.5%"></div></div>
+          <div class="bar-val">~66 ms</div>
         </div>
         <div class="bar-row">
           <div class="bar-name">Obscura<small>published session start</small></div>
@@ -230,7 +230,7 @@ md = subprocess.<span class="fn">run</span>(
           <button class="btn btn-primary btn-sm" id="run-bench" type="button">Run a live bench in your browser</button>
           <p class="live-result" id="live-bench-result" style="margin:0;">Parse a ~200-node page, right here, right now — no server involved.</p>
         </div>
-        <p class="fineprint">Methodology: headline figure is a warm CLI invocation (Node 22, median of 12, local fixture, Apple Silicon — <span class="mono">nomad bench</span> and the docs show the full protocol; a comparable Bun run measured ~16 ms, and in-process <span class="mono">new Browser()</span> + parse measured ~1 ms). Bars are linear scale — Nomad's bar really is that small sliver. Chrome cold-start is a typical 1–2 s before first load. Obscura bar uses its published &lt;50&nbsp;ms session-start figure. Network latency is always reported separately.</p>
+        <p class="fineprint">Methodology: headline figure is a warm CLI invocation with scripts (Node 22, median of 7, local fixture, Apple Silicon — <span class="mono">nomad bench</span> and the docs show the full protocol; boot+parse measures ~32 ms with default process-isolated scripts and ~1 ms in vm mode). Bars are linear scale — Nomad's bar really is that small sliver. Chrome cold-start is a typical 1–2 s before first load. Obscura bar uses its published &lt;50&nbsp;ms session-start figure. Network latency is always reported separately.</p>
       </div>
     </div>
   </section>
@@ -247,10 +247,10 @@ md = subprocess.<span class="fn">run</span>(
         <table>
           <thead><tr><th style="width:26%">Capability</th><th>Nomad</th><th>Obscura</th><th>Headless Chrome</th></tr></thead>
           <tbody>
-            <tr><td>Session boot</td><td class="us">~31 ms warm CLI · ~1 ms in-process</td><td>&lt; 50 ms (published)</td><td>~1–2 s cold start</td></tr>
+            <tr><td>Session boot</td><td class="us">~66 ms warm CLI w/ scripts · ~1 ms in-process (vm mode)</td><td>&lt; 50 ms (published)</td><td>~1–2 s cold start</td></tr>
             <tr><td>Interface rendered</td><td class="us">None — zero pixels, by design</td><td>Native rendering available</td><td>Full UI pipeline</td></tr>
             <tr><td>Agent output formats</td><td class="us">Markdown · text · links · HTML · JSON</td><td>DOM / CDP surfaces</td><td>DOM (you extract)</td></tr>
-            <tr><td>MCP server built in</td><td class="us"><span class="yes">Yes — 9 browser tools</span></td><td><span class="yes">Yes</span></td><td><span class="no">No</span></td></tr>
+            <tr><td>MCP server built in</td><td class="us"><span class="yes">Yes — 10 browser tools</span></td><td><span class="yes">Yes</span></td><td><span class="no">No</span></td></tr>
             <tr><td>Playwright / Puppeteer</td><td class="us"><span class="partial">CDP subset — goto, evaluate, DOM</span></td><td><span class="yes">Yes (CDP)</span></td><td><span class="yes">Native</span></td></tr>
             <tr><td>JavaScript engine</td><td class="us"><span class="partial">VM sandbox subset</span></td><td>V8 (full)</td><td>V8 (full)</td></tr>
             <tr><td>Screenshots / PDF</td><td class="us"><span class="no">Not rasterised — on purpose</span></td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td></tr>
@@ -367,7 +367,7 @@ md = subprocess.<span class="fn">run</span>(
     <p class="credit">Nomad is an independent project, inspired by <a href="https://github.com/h4ckf0r0day/obscura" target="_blank" rel="noopener">Obscura</a> — thanks to that project for showing agents deserve a browser of their own. Not affiliated; go star them too.</p>
     <div class="footer-bottom">
       <span>© <span data-year>2026</span> Nomad contributors · Apache-2.0</span>
-      <span>{ "ui": "none", "pixels": 0, "boot_ms": "~31", "telemetry": "none" }</span>
+      <span>{ "ui": "none", "pixels": 0, "boot_ms": "~66", "telemetry": "none" }</span>
     </div>
   </div>
 </footer>

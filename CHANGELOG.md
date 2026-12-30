@@ -5,6 +5,44 @@ All notable changes to Nomad are documented here, following
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (0.x: minor
 releases may tighten security defaults; see `docs/release.md`).
 
+## [0.3.0] - 2026-12-30
+
+Principal-engineer audit pass (see `docs/audit.md` for findings C1–M8).
+Security defaults tighten: **breaking in 0.x terms** — `file://` is now
+denied by default (opt in: `allowFileAccess` / `--allow-file`), and page
+scripts run by default in a restricted child process
+(`scriptIsolation: 'process'`; use `'vm'`/CDP-server default only where
+in-process object identity is required).
+
+### Security
+
+- Default-deny `file://`; DNS resolved once and validated IPs pinned for
+  the actual connection (Host/SNI preserved) — rebinding TOCTOU closed.
+- Response-size limits (default 10 MiB, streamed) for network, `data:`
+  and `file:` bodies.
+- Cookies scoped by domain|path|name with Secure/Path honoured, foreign
+  `Domain=` rejected, size/count caps.
+- Isolated script execution: dedicated child process per page (empty env,
+  tmp cwd, Node ≥22 permission model, parent-mediated network fetch,
+  SIGKILL on close/timeout). Adversarial escape tests included.
+
+### CDP / correctness
+
+- Unknown CDP methods return `-32601` protocol errors (explicit ack list
+  for harmless probes; verified with real Puppeteer/Playwright clients).
+- `Page.addScriptToEvaluateOnNewDocument` and
+  `Network.setExtraHTTPHeaders` implemented for real.
+- Research extraction: `page.metadata()` (canonical, dates, author,
+  headings, provenance), hidden-content filtering, `<th>`-aware tables,
+  CLI `--dump metadata`, MCP `browser_metadata` (10 tools).
+
+### DX / benchmarks / CI
+
+- Hand-written TypeScript definitions (`types/index.d.ts`).
+- Bench: RSS delta and `--concurrency` throughput; honest process-mode
+  numbers (boot+parse ~32 ms with an inline script; warm CLI ~66 ms).
+- CI: multi-OS matrix (Ubuntu/Windows/macOS) + `npm audit`.
+
 ## [0.2.0] - 2026-12-30
 
 Security hardening, compatibility, concurrency, benchmarks, and CDP breadth.
