@@ -10,5 +10,7 @@ export { readDocument, extractPdfText } from './document.js';
 export { buildEvidence } from './evidence.js';
 export { searchAcademic, extractCrossrefItems } from './academic.js';
 export { verifyClaim } from './verify.js';
+export { generateReport } from './report.js';
+export { research } from './research.js';
 export { createCdpServer } from './cdp.js';
 export { createMcpHandler, MCP_TOOLS } from './mcp.js';
