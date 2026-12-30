@@ -5,7 +5,7 @@
 
 import { fetchURL, DEFAULT_MAX_RESPONSE_BYTES } from './net.js';
 import { parseHTML, extractText, querySelectorAllFrom } from './dom.js';
-import { extractLinks } from './markdown.js';
+import { extractLinks, extractAssets } from './markdown.js';
 
 function resolveHref(href, baseUrl) {
   try { return new URL(href, baseUrl).href; } catch { return null; }
@@ -40,6 +40,7 @@ async function fetchPage(url, opts) {
     doc,
     text: extractText(doc),
     links: extractLinks(doc, res.url),
+    assets: extractAssets(doc, res.url),
   };
 }
 
@@ -93,6 +94,7 @@ export async function crawl(startUrl, options = {}) {
       status: page.status,
       text: page.text,
       links: page.links.map((l) => l.href),
+      assets: page.assets,
     });
 
     const children = new Set();

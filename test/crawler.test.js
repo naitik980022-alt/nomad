@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { crawl } from '../src/index.js';
 
 const PAGES = {
-  'http://x/': `<html><body><a href="/a">A</a><a href="/b">B</a><link rel="next" href="/2"></body></html>`,
+  'http://x/': `<html><body><a href="/a">A</a><a href="/b">B</a><link rel="next" href="/2"><img src="/logo.png" alt="Logo"></body></html>`,
   'http://x/a': `<html><body><p>Page A</p></body></html>`,
   'http://x/b': `<html><body><p>Page B</p></body></html>`,
   'http://x/2': `<html><body><p>Page 2</p></body></html>`,
@@ -25,6 +25,8 @@ test('crawl follows links, respects depth cap and maxPages', async () => {
   assert.ok(urls.includes('http://x/2'), 'pagination target /2');
   assert.equal(r.pages.length, 4);
   assert.ok(r.visited.includes('http://x/'));
+  const root = r.pages.find((p) => p.url === 'http://x/');
+  assert.ok(root.assets.some((a) => a.type === 'image' && a.src === 'http://x/logo.png' && a.alt === 'Logo'), 'image asset collected');
 });
 
 test('crawl honours maxPages', async () => {
