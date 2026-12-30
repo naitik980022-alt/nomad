@@ -6,15 +6,21 @@ import { Browser, NOMAD_VERSION } from './browser.js';
 import { createCdpServer } from './cdp.js';
 import { startMcpStdio, startMcpHttp } from './mcp.js';
 import { runBench, formatBench } from '../bench/bench.js';
+import { searchWeb } from './search.js';
 
 const HELP = `nomad ${NOMAD_VERSION} — headless browser for AI agents. No UI. Just internet.
 
 Usage:
   nomad fetch <url> [options]     Load a URL and print it (html|text|markdown|links)
+  nomad search <query> [options]  Web search via DuckDuckGo HTML
   nomad serve [options]           CDP + HTTP API server (Playwright/Puppeteer)
   nomad mcp [options]             MCP server for AI agents (stdio or HTTP)
   nomad bench [options]           Measure boot / parse / fetch speed
   nomad --version                 Print version
+
+search options:
+  --max-results <n>   Max results (default 10)
+  --json               Print machine-readable JSON
 
 fetch options:
   --dump <format>      html | text | markdown | links | metadata   (default html)
@@ -127,6 +133,24 @@ export async function main(argv = process.argv.slice(2)) {
       return 1;
     } finally {
       await browser.close();
+    }
+  }
+
+  if (command === 'search') {
+    const query = rest.find((a) => !a.startsWith('-'));
+    if (!query) { console.error('nomad search: missing <query>\n'); console.error(HELP); return 2; }
+    const maxResults = parseInt(optValue(rest, ['--max-results'], '10'), 10) || 10;
+    const asJson = hasFlag(rest, ['--json']);
+    try {
+      const r = await searchWeb(query, { maxResults });
+      if (asJson) console.log(JSON.stringify(r, null, 2));
+      else {
+        for (const x of r.results) console.log(`- ${x.title}\n  ${x.url}\n  ${x.snippet}`);
+      }
+      return 0;
+    } catch (err) {
+      console.error(`nomad search: ${err?.message || err}`);
+      return 1;
     }
   }
 
