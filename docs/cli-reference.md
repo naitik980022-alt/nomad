@@ -16,6 +16,17 @@ Data always goes to stdout; timing/diagnostics to stderr. Exit codes: `0` succes
 | `-o, --output <file>` | Write to file instead of stdout |
 | `-q, --quiet` | Suppress the timing line on stderr |
 
+## `nomad search <query>`
+
+Web search via the DuckDuckGo HTML endpoint.
+
+| Option | Meaning |
+|---|---|
+| `--max-results <n>` | Max results (default 10) |
+| `--json` | Print machine-readable JSON |
+
+Output (default): one block per result (`- title`, `  url`, `  snippet`).
+
 ## `nomad serve`
 
 `--port <n>` (default 9222), `--host <host>` (default 127.0.0.1). CDP discovery at `/json/version`, HTTP API at `/api/*` (see [cdp-playwright.md](cdp-playwright.md)).

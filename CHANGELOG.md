@@ -5,6 +5,31 @@ All notable changes to Nomad are documented here, following
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (0.x: minor
 releases may tighten security defaults; see `docs/release.md`).
 
+## [0.4.0] - 2026-12-30
+
+Research upgrade stages (see `docs/research.md`).
+
+### Added
+
+- Native web search: `searchWeb` / `nomad search` (DuckDuckGo HTML).
+- Deep crawler: `crawl` (BFS, depth/page caps, pagination via
+  `link[rel=next]` / `a#next`).
+- Document reader: `readDocument` (HTML via the existing extractor;
+  minimal PDF text for uncompressed PDFs).
+- Evidence engine: `buildEvidence` (source URL + passage per page).
+- Academic connector: `searchAcademic` (Crossref API).
+- Fact verification: `verifyClaim(claim, evidence)`.
+- Research orchestration: `research(query)` runs search -> crawl ->
+  evidence -> academic lookup and returns a structured report.
+- Crawled pages now include assets (images, scripts, links) for
+  multimodal extraction.
+
+### Limitations (honest)
+
+- PDF text extraction supports uncompressed PDFs only; compressed
+  streams are not supported (no dependency).
+- Visual browser mode (opt-in screenshots) is not implemented yet.
+
 ## [0.3.0] - 2026-12-30
 
 Principal-engineer audit pass (see `docs/audit.md` for findings C1–M8).

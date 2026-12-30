@@ -178,6 +178,9 @@ A rasteriser and screenshots, PDF export, WebGL, video decoding, font shaping, e
 - [x] Security hardening: SSRF guard (private hosts blocked by default), redirect validation, sandbox isolation, resource limits
 - [x] Benchmark suite incl. identical-workload Chrome comparison (`nomad bench --compare`)
 - [ ] Opt-in rasteriser (`page.screenshot()`, PDF) behind a flag
+- [x] Research upgrades (search, crawl, document reader, evidence, fact
+      verification, academic connector, orchestration, reports —
+      see [docs/research.md](docs/research.md))
 - [ ] CDP interception (`Fetch` domain) and broader input fidelity
 - [ ] Proxy support in-engine
 - [ ] Managed Nomad Cloud (sized-to-job sessions) — engine stays Apache-2.0 regardless

@@ -241,3 +241,61 @@ export const MCP_TOOLS: McpTool[];
 export const NOMAD_VERSION: string;
 export const DEFAULT_USER_AGENT: string;
 export const DEFAULT_MAX_RESPONSE_BYTES: number;
+
+// --- Research upgrade APIs (0.4.0) ---
+
+export type FetchLike = (url: string, options?: Record<string, unknown>) => Promise<{ status: number; url: string; headers: Headers; body: string; ms: number; blocked?: boolean; redirects?: number }>;
+
+export interface SearchResult { title: string; url: string; snippet: string; }
+export interface SearchWebOptions { maxResults?: number; timeoutMs?: number; fetchImpl?: FetchLike | null; }
+export interface SearchWebResult { query: string; url: string; results: SearchResult[]; total: number; ms: number; }
+
+export interface CrawlOptions { maxPages?: number; maxDepth?: number; timeoutMs?: number; blockTrackers?: boolean; maxResponseBytes?: number; allowPrivateHosts?: boolean; followPagination?: boolean; fetchImpl?: FetchLike | null; }
+export interface CrawlPage { url: string; status: number; text: string; links: string[]; assets: Asset[]; }
+export interface CrawlResult { startUrl: string; pages: CrawlPage[]; visited: string[]; }
+
+export interface ReadDocumentOptions { allowFileAccess?: boolean; timeoutMs?: number; fetchImpl?: FetchLike | null; }
+export interface ReadDocumentResult { format: 'html' | 'pdf' | 'file'; source: string; text: string; }
+
+export interface EvidenceRow { source: string | null; passage: string; }
+export interface AcademicItem { title: string; url: string | null; doi: string | null; authors: string[]; year: string | null; }
+export interface AcademicOptions { timeoutMs?: number; fetchImpl?: FetchLike | null; }
+export interface AcademicResult { query: string; url: string; results: AcademicItem[]; total: number; ms: number; }
+
+export interface ReportData {
+  query: string;
+  search: SearchWebResult | null;
+  evidence: EvidenceRow[];
+  academic: AcademicResult | null;
+  methodology: { steps: string[]; limits: Record<string, number | string> };
+  limitations: string[];
+}
+export interface ResearchReport {
+  query: string | null;
+  sources: string[];
+  evidence: EvidenceRow[];
+  academic: AcademicItem[];
+  methodology: { steps: string[]; limits: Record<string, number | string> };
+  limitations: string[];
+}
+export interface ResearchOptions { maxSources?: number; maxDepth?: number; maxPages?: number; timeoutMs?: number; fetchImpl?: FetchLike | null; }
+export interface ResearchResult {
+  query: string;
+  search: SearchWebResult;
+  pages: CrawlPage[];
+  evidence: EvidenceRow[];
+  academic: AcademicResult | null;
+  report: ResearchReport;
+}
+
+export function parseDDGResults(html: string): SearchResult[];
+export function searchWeb(query: string, options?: SearchWebOptions): Promise<SearchWebResult>;
+export function crawl(startUrl: string, options?: CrawlOptions): Promise<CrawlResult>;
+export function extractPdfText(content: string): string;
+export function readDocument(source: string, options?: ReadDocumentOptions): Promise<ReadDocumentResult>;
+export function buildEvidence(pages: Array<{ url?: string; text?: string }>): EvidenceRow[];
+export function extractCrossrefItems(json: unknown): AcademicItem[];
+export function searchAcademic(query: string, options?: AcademicOptions): Promise<AcademicResult>;
+export function verifyClaim(claim: string, evidence: EvidenceRow[]): { supported: boolean; checked: Array<string | null> };
+export function generateReport(data: ReportData): ResearchReport;
+export function research(query: string, options?: ResearchOptions): Promise<ResearchResult>;
