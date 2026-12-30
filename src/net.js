@@ -1,10 +1,28 @@
 // Nomad network layer — fetch with per-session cookies, tracker blocking, timing.
 // No browser process, no rasteriser, no font shaping: bytes in, DOM out.
+//
+// Security posture (see SECURITY.md):
+//  - Only http(s) URLs are fetched over the network. file: and data: are
+//    handled locally (explicit URLs only, by design).
+//  - Private / loopback / link-local hosts are blocked by default so an
+//    agent (or a hostile page) cannot reach localhost, LAN services or
+//    cloud metadata endpoints (169.254.169.254). Pass
+//    `allowPrivateHosts: true` (Browser option / --allow-private CLI flag)
+//    for local development servers and test fixtures.
+//  - Redirects are followed manually, re-validating every hop the same way,
+//    so a public URL cannot 302 into a private target.
+//  - Hostnames are resolved and every resolved address is checked before
+//    fetching. This narrows DNS-rebinding exposure but cannot fully close
+//    the check/connect TOCTOU with a stock fetch — see SECURITY.md.
 
 import { readFile } from 'node:fs/promises';
+import dns from 'node:dns/promises';
+import net from 'node:net';
+
+import { NOMAD_VERSION } from './version.js';
 
 export const DEFAULT_USER_AGENT =
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Nomad/0.1.0 Chrome/126.0 Safari/537.36';
+  `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Nomad/${NOMAD_VERSION} Chrome/126.0 Safari/537.36`;
 
 // Substrings matched against hostnames / URLs. Trackers are pure cost for an
 // agent: they render nothing, answer nothing, and slow every session down.
@@ -22,6 +40,160 @@ export function isTracker(url) {
   try { host = new URL(url).host; } catch { return false; }
   const u = String(url);
   return TRACKER_HOSTS.some((t) => host.includes(t) || u.includes(t));
+}
+
+export class BlockedUrlError extends Error {
+  constructor(message, url) {
+    super(message);
+    this.name = 'BlockedUrlError';
+    this.code = 'NOMAD_BLOCKED_URL';
+    this.url = url;
+  }
+}
+
+function parseIPv4(host) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null;
+  const parts = m.slice(1).map(Number);
+  if (parts.some((p) => p > 255)) return null;
+  return parts;
+}
+
+export function isPrivateIPv4(host) {
+  const p = parseIPv4(host);
+  if (!p) return false;
+  const [a, b] = p;
+  if (a === 0) return true;                                    // 0.0.0.0/8 "this host"
+  if (a === 10) return true;                                   // 10.0.0.0/8 private
+  if (a === 127) return true;                                  // loopback
+  if (a === 172 && b >= 16 && b <= 31) return true;            // 172.16.0.0/12 private
+  if (a === 192 && b === 168) return true;                     // 192.168.0.0/16 private
+  if (a === 169 && b === 254) return true;                     // link-local (incl. cloud metadata)
+  if (a === 100 && b >= 64 && b <= 127) return true;           // 100.64.0.0/10 CGNAT
+  if (a === 192 && b === 0 && p[2] === 0) return true;         // 192.0.0.0/24 IETF special
+  if (a === 198 && (b === 18 || b === 19)) return true;        // benchmarking
+  if (a >= 224) return true;                                   // multicast + reserved
+  return false;
+}
+
+export function isPrivateIPv6(host) {
+  let h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+  const zone = h.indexOf('%');
+  if (zone !== -1) h = h.slice(0, zone);
+  if (!h.includes(':')) return false;
+  if (h === '::' || h === '::1') return true;                  // unspecified / loopback
+  // IPv4-mapped ::ffff:a.b.c.d (and hex form ::ffff:7f00:1)
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
+  if (mapped) return isPrivateIPv4(mapped[1]);
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(h);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16); const lo = parseInt(mappedHex[2], 16);
+    return isPrivateIPv4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  }
+  const first = h.split(':')[0];
+  if (first === '') {
+    // starts with "::" but is not :: or ::1 handled above; check next group
+    const second = h.split(':').filter(Boolean)[0] || '';
+    if (second === '1' && h.replace(/:/g, '').length <= 2) return true;
+    return true; // ::/96-ish unspecified-space forms are not routable targets
+  }
+  const firstVal = parseInt(first, 16);
+  if (Number.isNaN(firstVal)) return false;
+  if (firstVal >= 0xfe80 && firstVal <= 0xfebf) return true;   // fe80::/10 link-local
+  if (firstVal >= 0xfc00 && firstVal <= 0xfdff) return true;   // fc00::/7 unique-local
+  if (firstVal === 0x2001 && h.startsWith('2001:db8:')) return true; // documentation
+  if (firstVal >= 0xff00) return true;                         // multicast
+  return false;
+}
+
+const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa', '.lan', '.intranet', '.corp'];
+
+export function isPrivateHostname(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/\.$/, '').replace(/^\[/, '').replace(/\]$/, '');
+  if (!h) return true;
+  if (h === 'localhost') return true;
+  if (net.isIP(h) === 4) return isPrivateIPv4(h);
+  if (net.isIP(h) === 6) return isPrivateIPv6(h);
+  if (BLOCKED_HOST_SUFFIXES.some((s) => h.endsWith(s))) return true;
+  return false;
+}
+
+/**
+ * Validate a URL for fetching. Throws BlockedUrlError for anything that
+ * must not be fetched. Pure string/IP checks unless `resolveDns` is left
+ * enabled (default), in which case deferred DNS checks apply too.
+ */
+export function assertSafeUrl(rawUrl, { allowPrivateHosts = false } = {}) {
+  let u;
+  try { u = new URL(String(rawUrl)); }
+  catch { throw new BlockedUrlError(`Invalid URL: ${rawUrl}`, String(rawUrl)); }
+
+  if (u.protocol === 'data:' || u.protocol === 'file:') return u;
+
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    throw new BlockedUrlError(`Unsupported URL scheme "${u.protocol}": only http(s) URLs are fetched over the network`, String(rawUrl));
+  }
+  if (!u.hostname) throw new BlockedUrlError(`URL has no host: ${rawUrl}`, String(rawUrl));
+  if (u.username || u.password) {
+    throw new BlockedUrlError('URLs with embedded credentials are not allowed', String(rawUrl));
+  }
+  if (!allowPrivateHosts && isPrivateHostname(u.hostname)) {
+    throw new BlockedUrlError(
+      `Blocked private/localhost host "${u.hostname}". `
+      + 'Pass allowPrivateHosts: true (or --allow-private) if this is a deliberate local-dev target.',
+      String(rawUrl),
+    );
+  }
+  return u;
+}
+
+/** Resolve a hostname and reject if ANY answer is private (DNS-rebinding narrowing). */
+export async function assertHostResolvesPublic(hostname, { allowPrivateHosts = false } = {}) {
+  if (allowPrivateHosts) return;
+  const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  if (!h || net.isIP(h)) return; // literal IPs already checked by isPrivateHostname
+  let records;
+  try {
+    records = await dns.lookup(h, { all: true, verbatim: true });
+  } catch {
+    return; // DNS failure surfaces as a normal fetch error below
+  }
+  for (const r of records || []) {
+    const addr = r.address;
+    const bad = r.family === 6 ? isPrivateIPv6(addr) : isPrivateIPv4(addr);
+    if (bad) {
+      throw new BlockedUrlError(
+        `Blocked host "${h}": it resolves to a private/loopback address (${addr})`,
+        h,
+      );
+    }
+  }
+}
+
+async function assertSafeHttpUrl(rawUrl, opts) {
+  // Used for every network hop incl. redirect targets: unlike a direct
+  // fetchURL() call, redirect targets may only be http(s) — a public URL
+  // must not be able to 302 into file:, data: or any other scheme.
+  const u = assertSafeUrl(rawUrl, opts);
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    throw new BlockedUrlError(`Blocked redirect to non-http(s) scheme "${u.protocol}"`, String(rawUrl));
+  }
+  await assertHostResolvesPublic(u.hostname, opts);
+  return u;
+}
+
+function combineSignals(signals) {
+  const list = signals.filter(Boolean);
+  if (list.length === 0) return undefined;
+  if (list.length === 1) return list[0];
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any(list);
+  // Fallback for Node 18: manual fan-in (leak-bounded: callers are fetches).
+  const ctrl = new AbortController();
+  for (const s of list) {
+    if (s.aborted) { ctrl.abort(s.reason); break; }
+    s.addEventListener('abort', () => ctrl.abort(s.reason), { once: true });
+  }
+  return ctrl.signal;
 }
 
 export class CookieJar {
@@ -64,59 +236,118 @@ export class CookieJar {
   }
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
 /**
- * Fetch a URL as text. Handles http(s), file:// and data: URLs.
- * Returns { status, url, headers, body, ms, blocked }.
+ * Fetch a URL as text. Handles http(s) (with validated redirects), file://
+ * and data: URLs. Returns { status, url, headers, body, ms, blocked,
+ * redirects }.
+ *
+ * Options:
+ *  - allowPrivateHosts (default false): permit loopback/private targets —
+ *    intended for local development and test fixtures only.
+ *  - maxRedirects (default 10)
+ *  - signal: caller AbortSignal; combined with the timeout.
  */
 export async function fetchURL(url, {
   userAgent = DEFAULT_USER_AGENT,
   timeoutMs = 30000,
   jar = null,
   blockTrackers = false,
+  allowPrivateHosts = false,
+  maxRedirects = 10,
+  signal = undefined,
 } = {}) {
   const target = String(url);
   const started = performance.now();
 
   if (blockTrackers && isTracker(target)) {
-    return { status: 0, url: target, headers: new Headers(), body: '', ms: performance.now() - started, blocked: true };
+    return { status: 0, url: target, headers: new Headers(), body: '', ms: performance.now() - started, blocked: true, redirects: 0 };
   }
+
+  assertSafeUrl(target, { allowPrivateHosts });
 
   if (target.startsWith('data:')) {
     const comma = target.indexOf(',');
+    if (comma === -1) throw new TypeError(`Invalid data: URL (missing ','): ${target.slice(0, 80)}…`);
     const meta = target.slice(5, comma);
     const data = target.slice(comma + 1);
     const body = meta.includes('base64') ? Buffer.from(data, 'base64').toString('utf8') : decodeURIComponent(data);
-    return { status: 200, url: target, headers: new Headers(), body, ms: performance.now() - started, blocked: false };
+    return { status: 200, url: target, headers: new Headers(), body, ms: performance.now() - started, blocked: false, redirects: 0 };
   }
 
   if (target.startsWith('file://')) {
-    const path = decodeURIComponent(new URL(target).pathname);
+    const u = new URL(target);
+    if (u.hostname && u.hostname !== 'localhost') {
+      throw new BlockedUrlError(`file:// URLs with a non-local host are not allowed: ${target}`, target);
+    }
+    const path = decodeURIComponent(u.pathname);
     const body = await readFile(path, 'utf8');
-    return { status: 200, url: target, headers: new Headers(), body, ms: performance.now() - started, blocked: false };
+    return { status: 200, url: target, headers: new Headers(), body, ms: performance.now() - started, blocked: false, redirects: 0 };
   }
 
-  const headers = {
-    'user-agent': userAgent,
-    accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'accept-language': 'en-US,en;q=0.9',
-  };
-  const cookie = jar ? jar.headerFor(target) : '';
-  if (cookie) headers.cookie = cookie;
+  const timeoutSignal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
+  const fetchSignal = combineSignals([timeoutSignal, signal]);
 
-  const response = await fetch(target, {
-    method: 'GET',
-    headers,
-    redirect: 'follow',
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (jar) jar.setFromHeaders(response.headers, response.url || target);
-  const body = await response.text();
-  return {
-    status: response.status,
-    url: response.url || target,
-    headers: response.headers,
-    body,
-    ms: performance.now() - started,
-    blocked: false,
-  };
+  let current = target;
+  let prevHostname = null;
+  for (let hop = 0; ; hop++) {
+    if (blockTrackers && isTracker(current)) {
+      return { status: 0, url: current, headers: new Headers(), body: '', ms: performance.now() - started, blocked: true, redirects: hop };
+    }
+    // allowPrivateHosts covers the explicitly requested host. A redirect may
+    // stay on a private host only if it is the SAME host as the previous
+    // hop (e.g. a local dev server redirecting / -> /login); hopping to a
+    // different private host (e.g. cloud metadata) is always blocked.
+    const sameAsPrev = prevHostname === null || new URL(current).hostname === prevHostname;
+    await assertSafeHttpUrl(current, { allowPrivateHosts: allowPrivateHosts && sameAsPrev });
+
+    const headers = {
+      'user-agent': userAgent,
+      accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'accept-language': 'en-US,en;q=0.9',
+    };
+    const cookie = jar ? jar.headerFor(current) : '';
+    if (cookie) headers.cookie = cookie;
+
+    const response = await fetch(current, {
+      method: 'GET',
+      headers,
+      redirect: 'manual',
+      signal: fetchSignal,
+    });
+    if (jar) jar.setFromHeaders(response.headers, current);
+
+    if (REDIRECT_STATUSES.has(response.status)) {
+      const location = response.headers.get('location');
+      // Drain the body so the connection can close cleanly.
+      try { await response.text(); } catch { /* ignore */ }
+      if (!location) {
+        return { status: response.status, url: current, headers: response.headers, body: '', ms: performance.now() - started, blocked: false, redirects: hop };
+      }
+      if (hop >= maxRedirects) {
+        throw new Error(`Too many redirects (>${maxRedirects}) fetching ${target}`);
+      }
+      let next;
+      try { next = new URL(location, current).href; }
+      catch { throw new BlockedUrlError(`Invalid redirect Location "${location}" from ${current}`, current); }
+      if (blockTrackers && isTracker(next)) {
+        return { status: 0, url: next, headers: new Headers(), body: '', ms: performance.now() - started, blocked: true, redirects: hop + 1 };
+      }
+      prevHostname = new URL(current).hostname;
+      current = next; // re-validated at the top of the next iteration
+      continue;
+    }
+
+    const body = await response.text();
+    return {
+      status: response.status,
+      url: current,
+      headers: response.headers,
+      body,
+      ms: performance.now() - started,
+      blocked: false,
+      redirects: hop,
+    };
+  }
 }

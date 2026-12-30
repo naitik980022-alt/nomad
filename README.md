@@ -135,6 +135,7 @@ Speed claims are only useful if you can reproduce them. Run it yourself:
 
 ```bash
 npm run bench        # or: node bin/nomad.js bench --runs 30 [--url https://example.com]
+npm run bench:compare  # same fixture workload in real Chrome (needs puppeteer-core/playwright-core + CHROME_PATH)
 ```
 
 Reference machine (Apple Silicon, Node 22, median of 15–20 runs):
@@ -145,7 +146,7 @@ Reference machine (Apple Silicon, Node 22, median of 15–20 runs):
 | Boot + parse ~200-node page + read title/text/links | **~1.1 ms** |
 | Warm CLI invocation → parsed page (process start included) | **~31 ms class** (34.7 ms median measured on Node 22; 15.7 ms under Bun) |
 
-Methodology, honestly: the headline "~31 ms" is a warm CLI call (spawn → agent-readable page, local fixture). In-process boots are ~1 ms class. **Network latency is never folded into the boot number** — `--url` fetches are timed and reported separately. Headless Chrome cold-start is typically ~1–2 s before first load; Obscura's published session start is <50 ms. Full protocol in [`docs/benchmarks.md`](docs/benchmarks.md).
+Methodology, honestly: the headline "~31 ms" is a warm CLI call (spawn → agent-readable page, local fixture). In-process boots are ~1 ms class. **Network latency is never folded into the boot number** — `--url` fetches are timed and reported separately. Headless Chrome cold-start is typically ~1–2 s before first load; Obscura's published session start is <50 ms. Full protocol in [`docs/benchmarks.md`](docs/benchmarks.md). Identical-workload check on the reference machine (cold browser start → fixture page → read, median): Chrome ~277 ms vs Nomad ~2.6 ms — reproduce with `npm run bench:compare`.
 
 ## Architecture
 
@@ -171,10 +172,12 @@ A rasteriser and screenshots, PDF export, WebGL, video decoding, font shaping, e
 
 - [x] Core engine: fetch → parse → scripts → markdown/text/links
 - [x] CLI, library API, Python examples
-- [x] CDP server — verified with Playwright & Puppeteer cores
+- [x] CDP server — verified with Playwright & Puppeteer cores (multi-target, network events, real input/click workflows)
 - [x] MCP server (stdio + HTTP)
+- [x] Security hardening: SSRF guard (private hosts blocked by default), redirect validation, sandbox isolation, resource limits
+- [x] Benchmark suite incl. identical-workload Chrome comparison (`nomad bench --compare`)
 - [ ] Opt-in rasteriser (`page.screenshot()`, PDF) behind a flag
-- [ ] Broader CDP coverage (input fidelity, interception)
+- [ ] CDP interception (`Fetch` domain) and broader input fidelity
 - [ ] Proxy support in-engine
 - [ ] Managed Nomad Cloud (sized-to-job sessions) — engine stays Apache-2.0 regardless
 

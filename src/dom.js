@@ -39,6 +39,16 @@ export class TextNode {
   get textContent() { return this._text; }
   set textContent(v) { this._text = String(v); }
   get data() { return this._text; }
+  get isConnected() {
+    let root = this;
+    while (root.parentNode) root = root.parentNode;
+    return root.nodeType === 9;
+  }
+  getRootNode() {
+    let root = this;
+    while (root.parentNode) root = root.parentNode;
+    return root;
+  }
 }
 
 function parseFragmentInto(html, root) {
@@ -272,16 +282,122 @@ export class ElementNode {
   }
   get nodeName() { return this.tag.toUpperCase(); }
   get tagName() { return this.tag.toUpperCase(); }
+  get isConnected() {
+    let root = this;
+    while (root.parentNode) root = root.parentNode;
+    return root.nodeType === 9;
+  }
+  // No layout engine: geometry is a stable dummy quad (documented). Real
+  // clients (Playwright click, Puppeteer boundingBox) probe these APIs;
+  // returning a consistent non-zero box lets their actionability checks run.
+  getBoundingClientRect() {
+    // Remember as the document's last-measured element: hit-testing
+    // (elementsFromPoint) has no layout to consult, so client click flows
+    // measure the target's rect right before asking what is at that point.
+    let root = this;
+    while (root.parentNode) root = root.parentNode;
+    if (root.nodeType === 9) root._lastRectElement = this;
+    return { x: 0, y: 0, width: 100, height: 20, top: 0, left: 0, bottom: 20, right: 100, toJSON() { return { x: this.x, y: this.y, width: this.width, height: this.height, top: this.top, left: this.left, bottom: this.bottom, right: this.right }; } };
+  }
+  getClientRects() {
+    const rects = [this.getBoundingClientRect()];
+    rects.item = (i) => rects[i] ?? null;
+    return rects;
+  }
+  scrollIntoView() {}
+  scroll() {}
+  scrollBy() {}
+  // Dummy layout dimensions consistent with getBoundingClientRect().
+  get clientWidth() { return this.tag === 'html' ? 1280 : 100; }
+  get clientHeight() { return this.tag === 'html' ? 800 : 20; }
+  get offsetWidth() { return this.clientWidth; }
+  get offsetHeight() { return this.clientHeight; }
+  get scrollWidth() { return this.clientWidth; }
+  get scrollHeight() { return this.clientHeight; }
+  get offsetTop() { return 0; }
+  get offsetLeft() { return 0; }
   get children() { return this.childNodes.filter((c) => c.nodeType === 1); }
   get firstChild() { return this.childNodes[0] || null; }
   get id() { return this.attributes.id || ''; }
   set id(v) { this.attributes.id = String(v); }
   get className() { return this.attributes.class || ''; }
   set className(v) { this.attributes.class = String(v); }
+  getRootNode() {
+    let root = this;
+    while (root.parentNode) root = root.parentNode;
+    return root;
+  }
   get dataset() {
-    const d = {};
-    for (const [k, v] of Object.entries(this.attributes)) if (k.startsWith('data-')) d[k.slice(5)] = v;
-    return d;
+    const el = this;
+    const toAttr = (prop) => 'data-' + String(prop).replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
+    return new Proxy({}, {
+      get(_, prop) {
+        if (typeof prop !== 'string') return undefined;
+        return el.attributes[toAttr(prop)];
+      },
+      set(_, prop, v) { el.attributes[toAttr(prop)] = String(v); return true; },
+      has(_, prop) { return typeof prop === 'string' && toAttr(prop) in el.attributes; },
+      deleteProperty(_, prop) { delete el.attributes[toAttr(prop)]; return true; },
+      ownKeys() {
+        return Object.keys(el.attributes).filter((k) => k.startsWith('data-'))
+          .map((k) => k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase()));
+      },
+      getOwnPropertyDescriptor(_, prop) {
+        const attr = toAttr(prop);
+        if (attr in el.attributes) return { enumerable: true, configurable: true, writable: true, value: el.attributes[attr] };
+        return undefined;
+      },
+    });
+  }
+  get classList() {
+    const el = this;
+    const read = () => new Set((el.attributes.class || '').split(/\s+/).filter(Boolean));
+    const write = (s) => { el.attributes.class = [...s].join(' '); };
+    return {
+      add(...cs) { const s = read(); cs.forEach((c) => s.add(String(c))); write(s); },
+      remove(...cs) { const s = read(); cs.forEach((c) => s.delete(String(c))); write(s); },
+      toggle(c, force) {
+        const s = read(); const name = String(c);
+        const want = force === undefined ? !s.has(name) : !!force;
+        if (want) s.add(name); else s.delete(name);
+        write(s);
+        return want;
+      },
+      contains(c) { return read().has(String(c)); },
+      item(i) { return [...read()][i] ?? null; },
+      get length() { return read().size; },
+      toString() { return el.attributes.class || ''; },
+      [Symbol.iterator]() { return read()[Symbol.iterator](); },
+    };
+  }
+  get style() {
+    const el = this;
+    const toKebab = (p) => String(p).replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
+    const toCamel = (p) => p.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    const parse = () => {
+      const o = {};
+      for (const part of (el.attributes.style || '').split(';')) {
+        const idx = part.indexOf(':');
+        if (idx > 0) o[toCamel(part.slice(0, idx).trim())] = part.slice(idx + 1).trim();
+      }
+      return o;
+    };
+    const serialize = (o) => { el.attributes.style = Object.entries(o).map(([k, v]) => `${toKebab(k)}:${v}`).join(';'); };
+    return new Proxy({}, {
+      get(_, prop) {
+        if (prop === 'cssText') return el.attributes.style || '';
+        if (typeof prop !== 'string') return undefined;
+        return parse()[prop] ?? '';
+      },
+      set(_, prop, v) {
+        if (prop === 'cssText') { el.attributes.style = String(v); return true; }
+        const o = parse();
+        if (v === '' || v == null) delete o[prop]; else o[prop] = String(v);
+        serialize(o);
+        return true;
+      },
+      has(_, prop) { return prop === 'cssText' || String(prop) in parse(); },
+    });
   }
   get value() { return this.attributes.value ?? (this.tag === 'textarea' ? this.textContent : ''); }
   set value(v) { this.attributes.value = String(v); }
@@ -324,6 +440,37 @@ export class ElementNode {
     this.childNodes.push(child);
     return child;
   }
+  removeChild(child) {
+    const idx = this.childNodes.indexOf(child);
+    if (idx < 0) throw new Error('removeChild: node is not a child of this element');
+    this.childNodes.splice(idx, 1);
+    child.parentNode = null;
+    return child;
+  }
+  replaceChild(newChild, oldChild) {
+    const idx = this.childNodes.indexOf(oldChild);
+    if (idx < 0) throw new Error('replaceChild: node is not a child of this element');
+    newChild.parentNode = this;
+    this.childNodes[idx] = newChild;
+    oldChild.parentNode = null;
+    return oldChild;
+  }
+  insertAdjacentHTML(position, html) {
+    const pos = String(position).toLowerCase();
+    const nodes = parseFragment(String(html));
+    const insertAt = (parent, idx) => {
+      nodes.forEach((n, i) => { n.parentNode = parent; parent.childNodes.splice(idx + i, 0, n); });
+    };
+    if (pos === 'beforeend') insertAt(this, this.childNodes.length);
+    else if (pos === 'afterbegin') insertAt(this, 0);
+    else if (pos === 'beforebegin') {
+      if (!this.parentNode) return;
+      insertAt(this.parentNode, this.parentNode.childNodes.indexOf(this));
+    } else if (pos === 'afterend') {
+      if (!this.parentNode) return;
+      insertAt(this.parentNode, this.parentNode.childNodes.indexOf(this) + 1);
+    } else throw new Error(`insertAdjacentHTML: unknown position "${position}"`);
+  }
   remove() {
     if (!this.parentNode) return;
     const idx = this.parentNode.childNodes.indexOf(this);
@@ -356,9 +503,31 @@ export class ElementNode {
     for (const fn of [...(this._listeners[evt.type] || [])]) { try { fn.call(this, evt); } catch { /* page errors don't crash Nomad */ } }
     return true;
   }
-  click() { this.dispatchEvent({ type: 'click', target: this }); }
-  focus() {}
-  blur() {}
+  click() {
+    this.dispatchEvent({ type: 'click', target: this });
+    // Anchor default action (as in real browsers): follow the href unless a
+    // click handler already set a pending navigation. The sandbox registers
+    // document._anchorNavigate to record it on the owning Page.
+    let root = this;
+    while (root.parentNode) root = root.parentNode;
+    if (typeof root._anchorNavigate === 'function') {
+      const anchor = this.tag === 'a' ? this : this.closest?.('a');
+      const href = anchor?.getAttribute?.('href');
+      if (href && !href.startsWith('#') && !href.startsWith('javascript:')) {
+        try { root._anchorNavigate(href); } catch { /* ignore */ }
+      }
+    }
+  }
+  focus() {
+    let root = this;
+    while (root.parentNode) root = root.parentNode;
+    if (root.nodeType === 9) root._activeElement = this;
+  }
+  blur() {
+    let root = this;
+    while (root.parentNode) root = root.parentNode;
+    if (root.nodeType === 9 && root._activeElement === this) root._activeElement = null;
+  }
 }
 
 export function serializeNode(node) {
@@ -405,6 +574,31 @@ export class DocumentNode {
   createTextNode(text) { return new TextNode(text); }
   addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
   removeEventListener(type, fn) { this._listeners[type] = (this._listeners[type] || []).filter((f) => f !== fn); }
+  dispatchEvent(event) {
+    const evt = typeof event === 'string' ? { type: event } : event;
+    evt.target = this;
+    for (const fn of [...(this._listeners[evt.type] || [])]) { try { fn.call(this, evt); } catch { /* page errors don't crash Nomad */ } }
+    return true;
+  }
+  get forms() { return this.querySelectorAll('form'); }
+  get links() { return this.querySelectorAll('a[href]'); }
+  get images() { return this.querySelectorAll('img'); }
+  get scripts() { return this.querySelectorAll('script'); }
+  get anchors() { return this.querySelectorAll('a[name]'); }
+  get activeElement() { return this._activeElement || this.body || null; }
+  get isConnected() { return true; }
+  // No layout/hit-testing engine. Clients measure the target's rect
+  // (getBoundingClientRect) immediately before hit-testing its midpoint,
+  // so report that last-measured element first, then the root element.
+  elementsFromPoint() {
+    const out = [];
+    if (this._lastRectElement && this._lastRectElement.isConnected) out.push(this._lastRectElement);
+    if (this.documentElement && this.documentElement !== this._lastRectElement) out.push(this.documentElement);
+    return out;
+  }
+  elementFromPoint() { return this._lastRectElement || this.documentElement; }
+  caretPositionFromPoint() { return null; }
+  getRootNode() { return this; }
 }
 
 export function parseHTML(html) {

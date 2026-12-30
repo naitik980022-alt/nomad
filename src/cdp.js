@@ -30,7 +30,7 @@ function encodeFrame(payload, opcode = 1) {
   let header;
   if (len < 126) { header = Buffer.from([0x80 | opcode, len]); }
   else if (len < 65536) { header = Buffer.alloc(4); header[0] = 0x80 | opcode; header[1] = 126; header.writeUInt16BE(len, 2); }
-  else { header = Buffer.alloc(10); header[0] = 0x80 | opcode; header[1] = 127; header.writeBIgUInt64BE(BigInt(len), 2); }
+  else { header = Buffer.alloc(10); header[0] = 0x80 | opcode; header[1] = 127; header.writeBigUInt64BE(BigInt(len), 2); }
   return Buffer.concat([header, data]);
 }
 
@@ -79,6 +79,7 @@ function cdpNode(node, ids, depth) {
   const nodeId = ids.counter;
   const out = {
     nodeId,
+    backendNodeId: ids.registerBackend ? ids.registerBackend(node) : 0,
     nodeType: node.nodeType === 3 ? 3 : 1,
     nodeName: node.nodeType === 3 ? '#text' : (node.tag || '#document').toUpperCase(),
     localName: node.nodeType === 3 ? '' : (node.tag || '').toLowerCase(),
@@ -102,10 +103,20 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
   const startedAt = performance.now();
   let bootMsFinal = 0;
   const browser = new Browser(browserOptions);
-  let page = null;
+  // Multi-target model: each CDP target owns its own Page (previously one
+  // global page shared by every target/session). The first target keeps the
+  // historical id for compatibility with existing clients/tests.
+  const targets = new Map(); // targetId -> { id, page }
+  const sessions = new Map(); // sessionId -> targetId
+  const histories = new Map(); // targetId -> [{id,url,title,transitionType}]
+  let targetSeq = 1;
   let sessionCounter = 0;
   let lastSessionId = PAGE_SESSION;
   const runtimeEnabledSessions = new Set();
+  const networkEnabledSessions = new Set();
+  let requestSeq = 0;
+  let lastBoxNode = null; // last node from DOM.getBoxModel/getContentQuads (click targeting)
+  let emulationViewport = { width: 1280, height: 800 };
   let execContextCounter = 1; // id 1 = initial main-world context
   const utilityWorldBySession = new Map(); // sessionId -> worldName (Playwright utility world)
 
@@ -145,6 +156,17 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
         return { type: 'object', value: cloned };
       } catch { /* fall through to handle */ }
     }
+    // DOM nodes must declare subtype 'node' — Puppeteer/Playwright only
+    // upgrade a remote object to an ElementHandle when they see it.
+    if (value && typeof value === 'object' && (value.nodeType === 1 || value.nodeType === 3 || value.nodeType === 9)) {
+      return {
+        type: 'object',
+        subtype: 'node',
+        className: value.nodeType === 9 ? 'HTMLDocument' : (value.tagName || value.nodeName || 'Node'),
+        description: value.nodeType === 9 ? 'HTMLDocument' : (value.outerHTML || value.nodeName || '').slice(0, 120),
+        objectId: registerHandle(value),
+      };
+    }
     return {
       type: 'object',
       subtype: Array.isArray(value) ? 'array' : undefined,
@@ -153,28 +175,96 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
       objectId: registerHandle(value),
     };
   }
-  const freshSession = () => { lastSessionId = `nomad-session-${++sessionCounter}`; return lastSessionId; };
-  const nodeIds = { map: new Map(), counter: 0 };
+  const freshSession = (targetId) => {
+    lastSessionId = `nomad-session-${++sessionCounter}`;
+    if (targetId) sessions.set(lastSessionId, targetId);
+    return lastSessionId;
+  };
+  // Backend node ids: Puppeteer/Playwright adopt DOM nodes across worlds
+  // via describeNode -> backendNodeId -> resolveNode(backendNodeId).
+  const backendById = new Map();
+  const backendByNode = new Map();
+  let backendSeq = 0;
+  function registerBackend(node) {
+    if (!node || typeof node !== 'object') return 0;
+    let id = backendByNode.get(node);
+    if (!id) { id = ++backendSeq; backendByNode.set(node, id); backendById.set(id, node); }
+    return id;
+  }
+  const nodeIds = { map: new Map(), counter: 0, registerBackend };
 
-  async function ensurePage(url) {
-    if (!page) page = await browser.newPage();
-    if (url) await page.goto(url);
-    return page;
+  function defaultTarget() {
+    return targets.get(TARGET_ID) || targets.values().next().value || null;
+  }
+  function targetIdForMsg(msg) {
+    if (msg?.sessionId && sessions.has(msg.sessionId)) return sessions.get(msg.sessionId);
+    return null;
+  }
+  async function createTargetPage(url) {
+    const id = targetSeq === 1 ? TARGET_ID : `nomad-page-${targetSeq}`;
+    targetSeq++;
+    const p = await browser.newPage();
+    const t = { id, page: p };
+    targets.set(id, t);
+    histories.set(id, []);
+    if (url && url !== 'about:blank') await p.goto(url);
+    return t;
+  }
+  async function ensurePage(url, targetId) {
+    let t = (targetId && targets.get(targetId)) || defaultTarget();
+    if (!t) t = await createTargetPage(undefined);
+    if (url) await t.page.goto(url);
+    return t.page;
+  }
+  async function ensurePageForMsg(msg, url) {
+    return ensurePage(url, targetIdForMsg(msg) || undefined);
+  }
+  function pageForMsg(msg) {
+    const tid = targetIdForMsg(msg);
+    const t = tid ? targets.get(tid) : defaultTarget();
+    return t ? t.page : null;
+  }
+  function targetIdForPage(p) {
+    for (const t of targets.values()) if (t.page === p) return t.id;
+    return TARGET_ID;
+  }
+  function recordHistory(targetId, p, transitionType = 'typed') {
+    if (!targetId || !p) return;
+    if (!histories.has(targetId)) histories.set(targetId, []);
+    const entries = histories.get(targetId);
+    entries.push({ id: FRAME_ID, url: p.url(), title: p.title(), transitionType });
   }
 
-  function targetInfo() {
+  function targetInfo(targetId) {
+    const t = (targetId && targets.get(targetId)) || defaultTarget();
+    if (!t) {
+      return { targetId: targetId || TARGET_ID, type: 'page', title: '', url: 'about:blank', attached: true, browserContextId: CONTEXT_ID };
+    }
     return {
-      targetId: TARGET_ID, type: 'page',
-      title: page ? page.title() : '',
-      url: page ? page.url() : 'about:blank',
+      targetId: t.id, type: 'page',
+      title: t.page.title(),
+      url: t.page.url(),
       attached: true, browserContextId: CONTEXT_ID,
     };
   }
 
   let loaderCounter = 0;
   const freshLoaderId = () => `nomad-loader-${++loaderCounter}`;
-  function frameInfo(loaderId) {
-    return { id: FRAME_ID, loaderId: loaderId || freshLoaderId(), url: page ? page.url() : 'about:blank', mimeType: 'text/html', securityOrigin: '', securityVars: '' };
+  function frameInfo(loaderId, pageRef) {
+    const p = pageRef || defaultTarget()?.page;
+    return { id: FRAME_ID, loaderId: loaderId || freshLoaderId(), url: p ? p.url() : 'about:blank', mimeType: 'text/html', securityOrigin: '', securityVars: '' };
+  }
+  function childFrameTrees(pageRef) {
+    const p = pageRef || defaultTarget()?.page;
+    if (!p) return [];
+    let iframes = [];
+    try { iframes = p._document.querySelectorAll('iframe'); } catch { return []; }
+    return iframes.map((f, i) => {
+      const raw = f.getAttribute('src') || 'about:blank';
+      let url = raw;
+      try { url = new URL(raw, p.url()).href; } catch { /* keep raw */ }
+      return { frame: { id: `${FRAME_ID}-child-${i + 1}`, loaderId: freshLoaderId(), url, mimeType: 'text/html', securityOrigin: '', securityVars: '' }, childFrames: [] };
+    });
   }
 
   // Events a real client needs before goto()/evaluate() can resolve.
@@ -184,10 +274,10 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
     return { context: { id, origin: '', name: name || '', uniqueId: `nomad-ctx-${id}`, auxData: { frameId: FRAME_ID, isDefault: !!isDefault } } };
   }
 
-  function navEvents(sessionId, loaderId = freshLoaderId()) {
+  function navEvents(sessionId, loaderId = freshLoaderId(), pageRef) {
     const ts = Date.now() / 1000;
     const evs = [
-      { method: 'Page.frameNavigated', params: { frame: frameInfo(loaderId) } },
+      { method: 'Page.frameNavigated', params: { frame: frameInfo(loaderId, pageRef) } },
       // New document ⇒ old contexts die, fresh main (+ utility) contexts appear.
       // Clients (Playwright) wait for these before evaluating in the new page.
       { method: 'Runtime.executionContextsCleared', params: {} },
@@ -203,6 +293,9 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
       { method: 'Page.loadEventFired', params: { timestamp: ts } },
       { method: 'Page.domContentEventFired', params: { timestamp: ts } },
       { method: 'Page.lifecycleEvent', params: { frameId: FRAME_ID, loaderId, name: 'domContentLoaded', timestamp: ts } },
+      // Some clients (newer Playwright) key off the 'DOMContentLoaded'
+      // spelling instead — emit both, listeners dedupe by loaderId.
+      { method: 'Page.lifecycleEvent', params: { frameId: FRAME_ID, loaderId, name: 'DOMContentLoaded', timestamp: ts } },
       { method: 'Page.lifecycleEvent', params: { frameId: FRAME_ID, loaderId, name: 'load', timestamp: ts } },
       { method: 'Page.lifecycleEvent', params: { frameId: FRAME_ID, loaderId, name: 'networkAlmostIdle', timestamp: ts } },
       { method: 'Page.lifecycleEvent', params: { frameId: FRAME_ID, loaderId, name: 'networkIdle', timestamp: ts } },
@@ -222,7 +315,7 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
         case 'Browser.getVersion':
           return reply({ product: `Nomad/${NOMAD_VERSION}`, protocolVersion: '1.3', userAgent: browser.userAgent, jsVersion: 'NomadVM' });
         case 'Browser.getWindowForTarget':
-          return reply({ windowId: 1, bounds: { left: 0, top: 0, width: 1280, height: 800, windowState: 'normal' } });
+          return reply({ windowId: 1, bounds: { left: 0, top: 0, width: emulationViewport.width, height: emulationViewport.height, windowState: 'normal' } });
         case 'Browser.getBrowserContexts':
         case 'Target.getBrowserContexts':
           return reply({ browserContextIds: [CONTEXT_ID] });
@@ -233,33 +326,48 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
         case 'Target.disposeBrowserContext':
           return reply({});
         case 'Target.getTargets':
-          return reply({ targetInfos: [targetInfo()] });
+          return reply({ targetInfos: (targets.size ? [...targets.keys()] : [TARGET_ID]).map((id) => targetInfo(id)) });
         case 'Target.createTarget': {
-          const p = await ensurePage(params.url && params.url !== 'about:blank' ? params.url : undefined);
-          const sid = freshSession();
+          const t = await createTargetPage(params.url && params.url !== 'about:blank' ? params.url : undefined);
+          const sid = freshSession(t.id);
           // Only target lifecycle here. Execution contexts must wait until the
           // client enables Runtime (after it has the frame tree) — emitting
           // them now crashes real clients that look up the frame first.
           emit(
-            { method: 'Target.targetCreated', params: { targetInfo: targetInfo() } },
-            { method: 'Target.attachedToTarget', params: { sessionId: sid, targetInfo: targetInfo(), waitingForDebugger: true } },
+            { method: 'Target.targetCreated', params: { targetInfo: targetInfo(t.id) } },
+            { method: 'Target.attachedToTarget', params: { sessionId: sid, targetInfo: targetInfo(t.id), waitingForDebugger: true } },
           );
-          void p;
-          return reply({ targetId: TARGET_ID });
+          return reply({ targetId: t.id });
         }
-        case 'Target.closeTarget':
+        case 'Target.closeTarget': {
+          const tid = params.targetId || TARGET_ID;
+          const t = targets.get(tid);
+          if (t) {
+            for (const [sid, stid] of sessions) if (stid === tid) sessions.delete(sid);
+            targets.delete(tid);
+            histories.delete(tid);
+            await t.page.close().catch(() => {});
+            emit({ method: 'Target.targetDestroyed', params: { targetId: tid } });
+          }
           return reply({ success: true });
+        }
         case 'Target.activateTarget':
           return reply({ success: true });
         case 'Target.attachToTarget': {
-          await ensurePage();
-          const sid = freshSession();
+          const tid = params.targetId || TARGET_ID;
+          const t = targets.get(tid) || defaultTarget() || await createTargetPage(undefined);
+          const sid = freshSession(t.id);
           return reply({ sessionId: sid });
         }
         case 'Target.getTargetInfo':
-          return reply({ targetInfo: targetInfo() });
-        case 'Target.detachFromTarget':
+          return reply({ targetInfo: targetInfo(params.targetId) });
+        case 'Target.detachFromTarget': {
+          const sid = params.sessionId || msg.sessionId;
+          const tid = sid ? sessions.get(sid) : null;
+          if (sid) sessions.delete(sid);
+          if (sid) emit({ method: 'Target.detachedFromTarget', params: { sessionId: sid, targetId: tid || undefined } });
           return reply({});
+        }
         case 'Target.setDiscoverTargets':
         case 'Target.setAutoAttach':
           return reply({});
@@ -273,10 +381,22 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
           }
           return reply({});
         }
+        case 'Emulation.setDeviceMetricsOverride': {
+          if (params.width && params.height) emulationViewport = { width: Number(params.width), height: Number(params.height) };
+          return reply({});
+        }
+        case 'Network.enable': {
+          const sid = msg.sessionId || PAGE_SESSION;
+          networkEnabledSessions.add(sid);
+          return reply({});
+        }
         case 'Page.enable':
         case 'Page.setLifecycleEventsEnabled':
         case 'DOM.enable':
-        case 'Network.enable':
+        case 'Debugger.enable':
+        case 'Debugger.disable':
+        case 'Runtime.runIfWaitingForDebugger':
+        case 'Runtime.terminateExecution':
         case 'Network.setCacheDisabled':
         case 'Network.setBypassServiceWorker':
         case 'Log.enable':
@@ -306,32 +426,67 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
         case 'Page.removeScriptToEvaluateOnNewDocument':
           return reply({});
         case 'Page.getNavigationHistory': {
-          const p = await ensurePage();
-          return reply({ currentIndex: 0, entries: [{ id: FRAME_ID, url: p.url(), title: p.title(), transitionType: 'typed' }] });
+          const p = await ensurePageForMsg(msg);
+          const tid = targetIdForPage(p);
+          const entries = [...(histories.get(tid) || [])];
+          if (!entries.length) entries.push({ id: FRAME_ID, url: p.url(), title: p.title(), transitionType: 'typed' });
+          return reply({ currentIndex: entries.length - 1, entries });
+        }
+        case 'Page.navigateToHistory': {
+          const p = await ensurePageForMsg(msg);
+          const tid = targetIdForPage(p);
+          const entries = histories.get(tid) || [];
+          const entry = entries[params.entryIndex];
+          if (entry && entry.url) await p.goto(entry.url);
+          const loaderId = freshLoaderId();
+          emit(...navEvents(msg.sessionId || lastSessionId, loaderId, p));
+          return reply({});
         }
         case 'Page.navigate': {
-          const p = await ensurePage(params.url);
+          const sid = msg.sessionId || lastSessionId;
+          const netEnabled = networkEnabledSessions.has(msg.sessionId || PAGE_SESSION);
+          const reqId = `nomad-req-${++requestSeq}`;
+          const ts = Date.now() / 1000;
           const loaderId = freshLoaderId();
-          emit(...navEvents(msg.sessionId || lastSessionId, loaderId));
+          if (netEnabled) {
+            emit({ method: 'Network.requestWillBeSent', sessionId: msg.sessionId, params: { requestId: reqId, loaderId, documentURL: params.url, request: { url: params.url, method: 'GET', headers: {}, hasPostData: false, mixedContentType: 'none', initialPriority: 'VeryHigh', referrerPolicy: 'no-referrer-when-downgrade' }, timestamp: ts, wallTime: Date.now() / 1000, initiator: { type: 'other' }, redirectHasExtraInfo: false, type: 'Document' } });
+          }
+          const p = await ensurePageForMsg(msg, params.url);
+          recordHistory(targetIdForPage(p), p);
+          emit(...navEvents(sid, loaderId, p));
+          if (netEnabled) {
+            let encoded = 0;
+            try { encoded = p.content().length; } catch { /* ignore */ }
+            emit(
+              { method: 'Network.responseReceived', sessionId: msg.sessionId, params: { requestId: reqId, loaderId, timestamp: ts, type: 'Document', response: { url: p.url(), status: p.status(), statusText: '', headers: {}, mimeType: 'text/html', connectionId: 0, encodedDataLength: encoded, fromDiskCache: false, securityState: 'neutral', protocol: 'http/1.1', securityDetails: null, timing: { requestTime: ts, proxyStart: -1, proxyEnd: -1, dnsStart: -1, dnsEnd: -1, connectStart: -1, connectEnd: -1, sslStart: -1, sslEnd: -1, workerStart: -1, workerReady: -1, workerFetchStart: -1, workerRespondWithSettled: -1, sendStart: ts, sendEnd: ts, pushStart: -1, pushEnd: -1, receiveHeadersEnd: ts } } } },
+              { method: 'Network.loadingFinished', sessionId: msg.sessionId, params: { requestId: reqId, timestamp: ts, encodedDataLength: encoded } },
+            );
+          }
           return reply({ frameId: FRAME_ID, loaderId, ...(p.status() >= 400 ? { errorText: `HTTP ${p.status()}` } : {}) });
         }
         case 'Page.getFrameTree': {
-          await ensurePage();
-          return reply({ frameTree: { frame: frameInfo(), childFrames: [] } });
+          const p = await ensurePageForMsg(msg);
+          return reply({ frameTree: { frame: frameInfo(undefined, p), childFrames: childFrameTrees(p) } });
         }
         case 'Page.getResourceTree': {
-          await ensurePage();
-          return reply({ frameTree: { frame: frameInfo(), childFrames: [] } });
+          const p = await ensurePageForMsg(msg);
+          return reply({ frameTree: { frame: frameInfo(undefined, p), childFrames: childFrameTrees(p) } });
+        }
+        case 'Page.getLayoutMetrics': {
+          await ensurePageForMsg(msg);
+          const vp = { x: 0, y: 0, width: emulationViewport.width, height: emulationViewport.height, scale: 1 };
+          return reply({ layoutViewport: vp, visualViewport: vp, contentSize: { x: 0, y: 0, width: emulationViewport.width, height: emulationViewport.height }, cssLayoutViewport: vp, cssVisualViewport: vp, cssContentSize: { x: 0, y: 0, width: emulationViewport.width, height: emulationViewport.height } });
         }
         case 'Page.captureScreenshot':
           return fail('Nomad has no pixel engine: screenshots are not rasterised. Use DOM.getOuterHTML / Runtime.evaluate instead.');
         case 'Page.reload': {
-          if (page) await page.goto(page.url());
-          emit(...navEvents(msg.sessionId || lastSessionId));
+          const rp = pageForMsg(msg);
+          if (rp) await rp.goto(rp.url());
+          emit(...navEvents(msg.sessionId || lastSessionId, freshLoaderId(), rp || undefined));
           return reply({});
         }
         case 'Runtime.evaluate': {
-          const p = await ensurePage();
+          const p = await ensurePageForMsg(msg);
           try {
             const value = await p.evaluate(params.expression);
             return reply({ result: serializeRemote(value, params.returnByValue) });
@@ -340,7 +495,7 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
           }
         }
         case 'Runtime.callFunctionOn': {
-          const p = await ensurePage();
+          const p = await ensurePageForMsg(msg);
           try {
             const thisObj = params.objectId ? objectHandles.get(params.objectId) : undefined;
             const resolveArg = (a) => {
@@ -363,6 +518,13 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
               .join('\n');
             const fn = await p.evaluate(`(${declaration})`);
             const args = (params.arguments || []).map(resolveArg);
+            // Remember the last element a client acted on (e.g. Puppeteer's
+            // bounding-box evaluate) so a following mouse press/release —
+            // which carries only coordinates we cannot hit-test without a
+            // layout engine — can click that element.
+            for (const cand of [thisObj, ...args]) {
+              if (cand && typeof cand === 'object' && cand.nodeType === 1) lastBoxNode = cand;
+            }
             let value = fn.apply(thisObj, args);
             if (value && typeof value.then === 'function') value = await value;
             return reply({ result: serializeRemote(value, params.returnByValue) });
@@ -381,14 +543,14 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
           return reply({ result: props });
         }
         case 'DOM.getDocument': {
-          await ensurePage();
+          const dp = await ensurePageForMsg(msg);
           nodeIds.map.clear(); nodeIds.counter = 0;
           const depth = params.depth === undefined ? -1 : params.depth;
-          const tree = cdpNode(page._document, nodeIds, depth);
+          const tree = cdpNode(dp._document, nodeIds, depth);
           return reply({ root: tree });
         }
         case 'DOM.querySelector': {
-          const rootNode = nodeIds.map.get(params.nodeId) || page?._document;
+          const rootNode = nodeIds.map.get(params.nodeId) || pageForMsg(msg)?._document || defaultTarget()?.page?._document;
           const found = rootNode?.querySelector ? rootNode.querySelector(params.selector) : null;
           if (!found) return reply({ nodeId: 0 });
           for (const [k, v] of nodeIds.map) if (v === found) return reply({ nodeId: k });
@@ -397,13 +559,14 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
           return reply({ nodeId: nodeIds.counter });
         }
         case 'DOM.resolveNode': {
-          const node = nodeIds.map.get(params.nodeId);
-          return reply({ object: { type: 'object', subtype: 'node', className: node ? node.tagName || '#document' : 'Object', description: node ? (node.outerHTML || node.nodeName || '').slice(0, 120) : '', objectId: node ? registerHandle(node) : undefined } });
+          const node = (params.backendNodeId ? backendById.get(params.backendNodeId) : null) || nodeIds.map.get(params.nodeId);
+          return reply({ object: { type: 'object', subtype: 'node', className: node ? (node.nodeType === 9 ? 'HTMLDocument' : node.tagName || '#document') : 'Object', description: node ? (node.outerHTML || node.nodeName || '').slice(0, 120) : '', objectId: node ? registerHandle(node) : undefined } });
         }
         case 'DOM.getOuterHTML': {
           const node = nodeIds.map.get(params.nodeId);
           const html = node ? (node.outerHTML || '') : '';
-          return reply({ outerHTML: html || (page ? page.content() : '') });
+          const fbPage = pageForMsg(msg) || defaultTarget()?.page;
+          return reply({ outerHTML: html || (fbPage ? fbPage.content() : '') });
         }
         case 'DOM.getAttributes': {
           const node = nodeIds.map.get(params.nodeId);
@@ -412,21 +575,130 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
           return reply({ attributes: attrs });
         }
         case 'DOM.describeNode': {
+          const node = (params.objectId ? objectHandles.get(params.objectId) : null)
+            || (params.backendNodeId ? backendById.get(params.backendNodeId) : null)
+            || nodeIds.map.get(params.nodeId);
+          return reply({ node: node ? cdpNode(node, { map: new Map(), counter: 0, registerBackend }, 0) : { nodeId: 0, backendNodeId: 0, nodeType: 1, nodeName: '#document', localName: '', nodeValue: '', childNodeCount: 0, attributes: [], children: [] } });
+        }
+        case 'DOM.scrollIntoViewIfNeeded':
+          return reply({});
+        case 'DOM.getBoxModel': {
           const node = nodeIds.map.get(params.nodeId);
-          return reply({ node: node ? cdpNode(node, { map: new Map(), counter: 0 }, 0) : { nodeId: 0, nodeType: 1, nodeName: '#document', localName: '', nodeValue: '', childNodeCount: 0, attributes: [], children: [] } });
+          if (node) lastBoxNode = node;
+          const quad = [0, 0, 100, 0, 100, 20, 0, 20];
+          return reply({ border: quad, margin: quad, padding: quad, content: quad, width: 100, height: 20, shapeOutside: null });
+        }
+        case 'DOM.getContentQuads': {
+          const node = nodeIds.map.get(params.nodeId);
+          if (node) lastBoxNode = node;
+          return reply({ quads: [[0, 0, 100, 0, 100, 20, 0, 20]] });
         }
         case 'Storage.getCookies':
         case 'Network.getCookies':
-          return reply({ cookies: browser.cookies().map((c) => ({ name: c.name, value: c.value, domain: c.domain || '', path: c.path || '/', expires: -1, size: (c.name + c.value).length, httpOnly: false, secure: false, session: true })) });
+        case 'Network.getAllCookies': {
+          let all = browser.cookies();
+          const wanted = params.urls || (params.url ? [params.url] : null);
+          if (Array.isArray(wanted) && wanted.length) {
+            const hosts = wanted.map((u) => { try { return new URL(u).hostname; } catch { return ''; } }).filter(Boolean);
+            all = all.filter((c) => !c.domain || hosts.some((h) => h === c.domain || h.endsWith(c.domain)));
+          }
+          return reply({ cookies: all.map((c) => ({ name: c.name, value: c.value, domain: c.domain || '', path: c.path || '/', expires: -1, size: (c.name + c.value).length, httpOnly: false, secure: false, session: true })) });
+        }
+        case 'Storage.setCookies': {
+          for (const c of params.cookies || []) {
+            if (c && c.name !== undefined) await browser.setCookie(c.name, c.value ?? '', c.domain || '');
+          }
+          return reply({});
+        }
+        case 'Storage.deleteCookies': {
+          if (params.name) await browser.deleteCookie(params.name);
+          else if (Array.isArray(params.names)) for (const n of params.names) await browser.deleteCookie(n);
+          return reply({});
+        }
         case 'Storage.clearCookies':
         case 'Network.clearBrowserCookies':
           await browser.clearCookies();
           return reply({});
-        case 'Input.dispatchMouseEvent':
-        case 'Input.dispatchKeyEvent':
+        case 'CSS.getComputedStyleForNode':
+          return reply({ computedStyleProperties: [] });
+        case 'Accessibility.getFullAXTree': {
+          const ap = pageForMsg(msg) || defaultTarget()?.page;
+          const nodes = [{ nodeId: 1, ignored: false, role: { type: 'role', value: 'WebArea' }, name: { type: 'computedString', value: ap ? ap.title() : '' }, properties: [], childIds: [] }];
+          let nextId = 2;
+          const roleFor = (el) => {
+            if (el.tag === 'a' && el.getAttribute('href') !== null) return 'link';
+            if (el.tag === 'button') return 'button';
+            if (/^h[1-6]$/.test(el.tag)) return 'heading';
+            if (el.tag === 'input') return (el.getAttribute('type') || 'text') === 'checkbox' ? 'checkbox' : 'textbox';
+            if (el.tag === 'textarea' || el.tag === 'select') return 'textbox';
+            if (el.tag === 'img') return 'image';
+            return null;
+          };
+          try {
+            const all = ap?._document.querySelectorAll('*') || [];
+            for (const el of all) {
+              const role = roleFor(el);
+              if (!role) continue;
+              const id = nextId++;
+              nodes[0].childIds.push(id);
+              nodes.push({ nodeId: id, ignored: false, role: { type: 'role', value: role }, name: { type: 'computedString', value: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 200) }, properties: [], childIds: [] });
+            }
+          } catch { /* keep root-only tree */ }
+          return reply({ nodes });
+        }
+        case 'Input.dispatchMouseEvent': {
+          // No layout engine: coordinates cannot hit-test. Real clients first
+          // resolve a node box (DOM.getBoxModel/getContentQuads above), so a
+          // completed press+release clicks that last-resolved node.
+          if (params.type === 'mouseReleased' && (lastBoxNode || pageForMsg(msg)?._document?._lastRectElement)) {
+            const p = pageForMsg(msg) || defaultTarget()?.page;
+            const clickable = (n) => {
+              if (!n || n.nodeType !== 1) return null;
+              const a = n.tag === 'a' ? n : n.closest?.('a');
+              if (a) return a;
+              if (['button', 'input', 'select', 'textarea', 'label'].includes(n.tag)) return n;
+              return null;
+            };
+            const node = clickable(lastBoxNode) || clickable(p?._document?._lastRectElement) || lastBoxNode;
+            if (process.env.NOMAD_CDP_DEBUG) console.error('[cdp click] candidate=', node?.tag, 'lastBox=', lastBoxNode?.tag, 'rectEl=', p?._document?._lastRectElement?.tag, 'pageUrl=', p?.url?.());
+            lastBoxNode = null;
+            if (p && node && typeof node.click === 'function') {
+              try { node.click(); } catch { /* ignore */ }
+              // The click records pending navigation on the node's owning
+              // page (via the document anchor hook); session->target mapping
+              // and the owning page can disagree mid-flight, so check both.
+              const owner = p._pendingNavigation ? p
+                : [...targets.values()].map((t) => t.page).find((pg) => pg._pendingNavigation);
+              if (process.env.NOMAD_CDP_DEBUG) console.error('[cdp click] after click pending=', [...targets.values()].map((t) => t.page._pendingNavigation));
+              if (owner?._pendingNavigation) {
+                const next = owner._pendingNavigation;
+                owner._pendingNavigation = null;
+                try {
+                  await owner.goto(new URL(next, owner.url()).href);
+                  recordHistory(targetIdForPage(owner), owner);
+                  // Clients learn about navigations only via these events;
+                  // a click-driven navigation must announce itself like
+                  // Page.navigate does, or they keep stale context handles.
+                  emit(...navEvents(msg.sessionId || lastSessionId, freshLoaderId(), owner));
+                  if (process.env.NOMAD_CDP_DEBUG) console.error('[cdp click] navigated to', owner.url());
+                } catch (err) { if (process.env.NOMAD_CDP_DEBUG) console.error('[cdp click] navigation failed:', err?.message); /* keep page */ }
+              }
+            }
+          }
           return reply({});
+        }
+        case 'Input.dispatchKeyEvent': {
+          const kp = pageForMsg(msg) || defaultTarget()?.page;
+          if (kp && params.type === 'keyDown' && params.text) {
+            await kp.evaluate(`(() => { const a = document.activeElement; if (a && 'value' in a) { a.value = (a.value || '') + ${JSON.stringify(params.text)}; a.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
+          } else if (kp && params.type === 'keyDown' && params.key === 'Backspace') {
+            await kp.evaluate(`(() => { const a = document.activeElement; if (a && 'value' in a) { a.value = (a.value || '').slice(0, -1); a.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
+          }
+          return reply({});
+        }
         case 'Input.insertText': {
-          if (page && params.text) await page.evaluate(`document.activeElement && (document.activeElement.value = document.activeElement.value + ${JSON.stringify(params.text)})`);
+          const ip = pageForMsg(msg) || defaultTarget()?.page;
+          if (ip && params.text) await ip.evaluate(`(() => { const a = document.activeElement; if (a && 'value' in a) { a.value = (a.value || '') + ${JSON.stringify(params.text)}; a.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
           return reply({});
         }
         default:
@@ -467,23 +739,33 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
         });
       }
       if (path === '/json/list' || path === '/json') {
-        const p = page;
-        return json(res, 200, [{
+        const list = [...targets.values()];
+        const entries = list.length ? list : [null];
+        return json(res, 200, entries.map((t) => ({
           description: '',
           devtoolsFrontendUrl: '',
-          id: TARGET_ID,
-          title: p ? p.title() : '',
+          id: t ? t.id : TARGET_ID,
+          title: t ? t.page.title() : '',
           type: 'page',
-          url: p ? p.url() : 'about:blank',
-          webSocketDebuggerUrl: `ws://${u.host}/devtools/page/${TARGET_ID}`,
-        }]);
+          url: t ? t.page.url() : 'about:blank',
+          webSocketDebuggerUrl: `ws://${u.host}/devtools/page/${t ? t.id : TARGET_ID}`,
+        })));
       }
       if (path === '/json/new') {
         const url = u.searchParams.get('url') || 'about:blank';
-        const p = await ensurePage(url === 'about:blank' ? undefined : url);
-        return json(res, 200, { id: TARGET_ID, type: 'page', title: p.title(), url: p.url() });
+        const t = await createTargetPage(url === 'about:blank' ? undefined : url);
+        return json(res, 200, { id: t.id, type: 'page', title: t.page.title(), url: t.page.url(), webSocketDebuggerUrl: `ws://${u.host}/devtools/page/${t.id}` });
       }
-      if (path.startsWith('/json/close')) return json(res, 200, {});
+      if (path.startsWith('/json/close')) {
+        const tid = decodeURIComponent(path.slice('/json/close/'.length)) || u.searchParams.get('id') || TARGET_ID;
+        const t = targets.get(tid);
+        if (t) {
+          for (const [sid, stid] of sessions) if (stid === tid) sessions.delete(sid);
+          targets.delete(tid); histories.delete(tid);
+          await t.page.close().catch(() => {});
+        }
+        return json(res, 200, {});
+      }
       if (path === '/health') return json(res, 200, { ok: true, name: 'nomad', version: NOMAD_VERSION, bootMs: Math.round(bootMsFinal), uptimeMs: Math.round(performance.now() - startedAt) });
       if (path === '/api/navigate' && req.method === 'POST') {
         const b = await readBody(req);
@@ -545,7 +827,7 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
         if (msg.id === undefined) return; // notification
         chain = chain.then(async () => {
           const ctx = { events: [] };
-          if (process.env.NOMAD_CDP_DEBUG) console.error('[cdp]', msg.method, JSON.stringify(msg.params || {}).slice(0, 300));
+          if (process.env.NOMAD_CDP_DEBUG) console.error('[cdp]', msg.method, JSON.stringify(msg.params || {}).slice(0, 1600));
           const out = await handleCdp(msg, ctx);
           if (process.env.NOMAD_CDP_DEBUG) console.error('[cdp] ->', JSON.stringify(out).slice(0, 300));
           if (msg.sessionId) out.sessionId = msg.sessionId;
@@ -553,6 +835,7 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
           // clients like Playwright depend on (e.g. attachedToTarget must be
           // processed before the createTarget reply resolves).
           for (const ev of ctx.events) {
+            if (process.env.NOMAD_CDP_DEBUG) console.error('[cdp event]', ev.method, 'session=', ev.sessionId, 'loader=', ev.params?.loaderId || ev.params?.frame?.loaderId, 'frame=', ev.params?.frame?.id || ev.params?.frameId);
             try { socket.write(encodeFrame(JSON.stringify(ev))); } catch { /* gone */ }
           }
           try { socket.write(encodeFrame(JSON.stringify(out))); } catch { /* gone */ }
@@ -566,7 +849,7 @@ export function createCdpServer({ port = 9222, host = '127.0.0.1', browserOption
   return {
     server,
     browser,
-    get page() { return page; },
+    get page() { return defaultTarget()?.page || null; },
     handleCdp,
     listen(portArg = port, hostArg = host) {
       return new Promise((resolve) => {

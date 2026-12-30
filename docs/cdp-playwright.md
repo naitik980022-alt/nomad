@@ -24,12 +24,18 @@ Puppeteer: use `puppeteer-core` (the `puppeteer` package downloads Chrome) with 
 | Domain / method | Status |
 |---|---|
 | `Browser.getVersion` | Implemented (`product: Nomad/x.y.z`) |
-| `Target.getTargets` / `createTarget` / `attachToTarget` / `getBrowserContexts` | Implemented (single-page model, flat sessions) |
-| `Page.navigate` / `reload` / `getResourceTree` / `getFrameTree` | Implemented (+ lifecycle/navigation events) |
+| `Target.getTargets` / `createTarget` / `closeTarget` / `attachToTarget` / `detachFromTarget` / `getBrowserContexts` | Implemented (multi-target, flat sessions) |
+| `Page.navigate` / `navigateToHistory` / `reload` / `getNavigationHistory` | Implemented (real history; click-driven navigations announce frame/context events) |
+| `Page.getResourceTree` / `getFrameTree` | Implemented (iframe child frames) |
+| `Page.getLayoutMetrics` | Implemented (dummy viewport geometry — no layout engine) |
 | `Page.captureScreenshot` | Error by design — no pixel engine |
-| `Runtime.evaluate` / `callFunctionOn` / `getProperties` | Implemented (remote-object handles) |
-| `DOM.getDocument` / `querySelector` / `getOuterHTML` / `resolveNode` | Implemented (subset) |
-| `Network.enable`, `Emulation.*`, `Input.dispatch*`, others | Acknowledged |
+| `Runtime.evaluate` / `callFunctionOn` / `getProperties` | Implemented (remote-object handles, `subtype: 'node'` for DOM nodes) |
+| `DOM.getDocument` / `querySelector` / `resolveNode` / `describeNode` (by nodeId, objectId or backendNodeId) / `getOuterHTML` / `getAttributes` / `getBoxModel` / `getContentQuads` / `scrollIntoViewIfNeeded` | Implemented (subset) |
+| `Network.enable` → `requestWillBeSent` / `responseReceived` / `loadingFinished`; `Network.getCookies` / `getAllCookies` | Implemented |
+| `Storage.getCookies` / `setCookies` / `deleteCookies` / `clearCookies` | Implemented |
+| `Accessibility.getFullAXTree` | Implemented (basic tree: links, buttons, headings, inputs, images) |
+| `Input.dispatchMouseEvent` / `dispatchKeyEvent` / `insertText` | Implemented against the last-resolved element (no coordinate hit-testing without layout) |
+| `CSS.getComputedStyleForNode`, `Emulation.*`, `Debugger.*`, `Log.*`, `Inspector.*`, `Security.*`, `Fetch.*`, others | Acknowledged |
 | Unknown methods | Tolerant empty ack (no hangs) |
 
 Notes learned from real clients: Playwright probes `/json/version/` (trailing slash normalised), needs `attachedToTarget` before the `createTarget` reply, and execution-context events only after `Runtime.enable` + frame tree. All handled; see `src/cdp.js`.

@@ -3,6 +3,6 @@ export { Browser, NOMAD_VERSION } from './browser.js';
 export { Page } from './page.js';
 export { parseHTML, extractText, querySelectorAllFrom } from './dom.js';
 export { htmlToMarkdown, htmlToText, extractLinks } from './markdown.js';
-export { CookieJar, fetchURL, isTracker, DEFAULT_USER_AGENT } from './net.js';
+export { CookieJar, fetchURL, isTracker, DEFAULT_USER_AGENT, BlockedUrlError, assertSafeUrl, isPrivateHostname, isPrivateIPv4, isPrivateIPv6 } from './net.js';
 export { createCdpServer } from './cdp.js';
 export { createMcpHandler, MCP_TOOLS } from './mcp.js';

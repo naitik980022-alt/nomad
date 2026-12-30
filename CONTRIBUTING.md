@@ -20,7 +20,10 @@ Requirements: Node ≥ 18. No install step — there are zero runtime dependenci
 - **Zero new runtime dependencies.** If a change needs a package, it needs a
   very good argument in the PR description. Small, auditable code is the product.
 - **Tests first for engine changes.** The suite uses local fixture servers only
-  (`test/nomad.test.js`). New behaviour gets a test; regressions get a test first.
+  (`test/*.test.js` — core, security, compatibility, concurrency, CDP, bench).
+  New behaviour gets a test; regressions get a test first. Run
+  `npm run check && npm test` before pushing; CI covers Node 18/20/22 plus
+  real-client CDP jobs. Releases follow `docs/release.md`.
 - **Honest benchmarks.** Report medians + methodology, network time separate
   from boot/parse time. Quote `npm run bench` output on your machine.
 - **Style:** ESM, no build step, `node --check` clean. Match the surrounding

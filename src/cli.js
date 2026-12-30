@@ -5,7 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import { Browser, NOMAD_VERSION } from './browser.js';
 import { createCdpServer } from './cdp.js';
 import { startMcpStdio, startMcpHttp } from './mcp.js';
-import { bench } from '../bench/bench.js';
+import { runBench, formatBench } from '../bench/bench.js';
 
 const HELP = `nomad ${NOMAD_VERSION} — headless browser for AI agents. No UI. Just internet.
 
@@ -25,20 +25,28 @@ fetch options:
   --timeout <seconds>  Navigation timeout (default 30)
   --user-agent <ua>    Override the User-Agent
   --proxy <url>        Accepted for compatibility; see docs (proxy pools are a cloud concern)
+  --allow-private      Allow loopback/private hosts (local dev only; SSRF guard off)
   -o, --output <file>  Write to file instead of stdout
   -q, --quiet          Suppress the timing line on stderr
 
 serve options:
   --port <n>           CDP/API port (default 9222)
   --host <host>        Bind host (default 127.0.0.1)
+  --allow-private      Allow loopback/private targets (local dev only)
 
 mcp options:
   --http               Serve MCP over HTTP instead of stdio
   --port <n>           HTTP port (default 3000)
+  --allow-private      Allow loopback/private targets (local dev only)
 
 bench options:
   --runs <n>           Runs per measure (default 15)
+  --warmup <n>         Warmup runs discarded before measuring (default 3)
   --url <url>          Also time full network fetches of this URL
+  --compare            Also run the identical fixture workload in Chrome
+                       (needs puppeteer-core/playwright-core + CHROME_PATH)
+  --json               Print machine-readable results
+  --allow-private      Allow loopback/private --url targets
 `;
 
 function optValue(args, names, dflt) {
@@ -79,7 +87,7 @@ export async function main(argv = process.argv.slice(2)) {
     const proxy = optValue(rest, ['--proxy'], null);
     if (proxy) console.error(`nomad: warning — --proxy is accepted but not applied by this build (use a proxy-aware transport in front of Nomad, or Nomad Cloud). Proxy ignored: ${proxy}`);
 
-    const browser = new Browser({ userAgent: ua, js: jsEnabled, timeoutMs: timeoutSec * 1000 });
+    const browser = new Browser({ userAgent: ua, js: jsEnabled, timeoutMs: timeoutSec * 1000, allowPrivateHosts: hasFlag(rest, ['--allow-private']) });
     try {
       const bootStart = performance.now();
       const page = await browser.newPage();
@@ -120,7 +128,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (command === 'serve') {
     const port = parseInt(optValue(rest, ['--port', '-p'], '9222'), 10) || 9222;
     const host = optValue(rest, ['--host'], '127.0.0.1');
-    const cdp = createCdpServer({ port, host });
+    const cdp = createCdpServer({ port, host, browserOptions: { allowPrivateHosts: hasFlag(rest, ['--allow-private']) } });
     const info = await cdp.listen(port, host);
     console.log(`nomad ${NOMAD_VERSION} listening on ${info.url} (booted in ${Math.round(info.bootMs)}ms)`);
     console.log(`  CDP discovery:  ${info.url}/json/version`);
@@ -136,7 +144,7 @@ export async function main(argv = process.argv.slice(2)) {
     const useHttp = hasFlag(rest, ['--http']);
     if (useHttp) {
       const port = parseInt(optValue(rest, ['--port'], '3000'), 10) || 3000;
-      const info = await startMcpHttp({ port });
+      const info = await startMcpHttp({ port, browserOptions: { allowPrivateHosts: hasFlag(rest, ['--allow-private']) } });
       console.log(`nomad mcp listening on ${info.url}`);
       const shutdown = async () => { info.server.close(() => process.exit(0)); };
       process.on('SIGINT', shutdown);
@@ -144,23 +152,26 @@ export async function main(argv = process.argv.slice(2)) {
       return new Promise(() => {});
     }
     if (hasFlag(rest, ['--help', '-h'])) { console.log(HELP); return 0; }
-    startMcpStdio();
+    startMcpStdio({ allowPrivateHosts: hasFlag(rest, ['--allow-private']) });
     return new Promise(() => {});
   }
 
   if (command === 'bench') {
     const runs = parseInt(optValue(rest, ['--runs'], '15'), 10) || 15;
+    const warmup = parseInt(optValue(rest, ['--warmup'], '3'), 10) || 0;
     const url = optValue(rest, ['--url'], null);
-    const r = await bench({ runs, url });
-    const fmt = (v) => (v < 1 ? v.toFixed(3) : v.toFixed(2));
-    console.log('Nomad benchmark (median of ' + runs + ' runs, this machine)\n');
-    console.log(`  Session boot (new Browser + Page) ..... ${fmt(r.bootMs)} ms`);
-    console.log(`  Boot + parse ~200-node page + read .... ${fmt(r.bootParseMs)} ms`);
-    if (r.fetchMs !== null) console.log(`  Full goto ${url} ......... ${fmt(r.fetchMs)} ms (network included)`);
-    console.log('\nA warm CLI call lands around 31 ms end-to-end — that is the headline figure.');
-    console.log('Headless Chrome cold-start is typically ~1-2 s before the first page loads.');
-    console.log('Network latency belongs to the network, so it is never folded into the boot number.');
-    return 0;
+    const compare = hasFlag(rest, ['--compare']);
+    const asJson = hasFlag(rest, ['--json']);
+    const allowPrivateHosts = hasFlag(rest, ['--allow-private']);
+    try {
+      const r = await runBench({ runs, url, warmup, compare, allowPrivateHosts });
+      if (asJson) console.log(JSON.stringify(r, null, 2));
+      else console.log(formatBench(r, { url }));
+      return r.bootParseMs === null ? 1 : 0;
+    } catch (err) {
+      console.error(`nomad bench: ${err?.message || err}`);
+      return 1;
+    }
   }
 
   console.error(`nomad: unknown command "${command}"\n`);

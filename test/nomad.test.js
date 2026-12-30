@@ -36,7 +36,7 @@ before(async () => {
 after(async () => { await new Promise((r) => server.close(r)); });
 
 test('goto parses, runs inline scripts, exposes title/text/markdown/links', async () => {
-  const browser = new Browser();
+  const browser = new Browser({ allowPrivateHosts: true });
   const page = await browser.newPage();
   await page.goto(base + '/');
   assert.equal(page.title(), 'Fixture');
@@ -49,7 +49,7 @@ test('goto parses, runs inline scripts, exposes title/text/markdown/links', asyn
 });
 
 test('evaluate runs in the page context and can read/write the DOM', async () => {
-  const browser = new Browser();
+  const browser = new Browser({ allowPrivateHosts: true });
   const page = await browser.fetch(base + '/');
   assert.equal(await page.evaluate("document.querySelector('h1').textContent"), 'Scripted hello');
   await page.evaluate(() => { document.querySelector('h1').textContent = 'Changed'; });
@@ -68,7 +68,7 @@ test('selectors: tag.class, #id, [attr], descendant, child, comma', async () => 
 });
 
 test('click follows anchors; fill sets values and fires input', async () => {
-  const browser = new Browser();
+  const browser = new Browser({ allowPrivateHosts: true });
   const page = await browser.fetch(base + '/');
   let inputSeen = false;
   page.$('#name').addEventListener('input', () => { inputSeen = true; });
@@ -81,10 +81,10 @@ test('click follows anchors; fill sets values and fires input', async () => {
 });
 
 test('sessions are isolated: cookies never bleed between browsers', async () => {
-  const a = new Browser();
+  const a = new Browser({ allowPrivateHosts: true });
   const pa = await a.fetch(base + '/');
   assert.ok(a.cookies().some((c) => c.name === 'session' && c.value === 'abc123'));
-  const b = new Browser();
+  const b = new Browser({ allowPrivateHosts: true });
   await b.fetch(base + '/slow');
   // b never visited '/', so it must not carry a's session cookie.
   void pa;
@@ -93,7 +93,7 @@ test('sessions are isolated: cookies never bleed between browsers', async () => 
 });
 
 test('trackers are blocked by default', async () => {
-  const browser = new Browser();
+  const browser = new Browser({ allowPrivateHosts: true });
   const page = await browser.newPage();
   await page.goto('https://www.googletagmanager.com/gtag/js?id=X');
   assert.equal(page.timing().blocked, true);
@@ -101,7 +101,7 @@ test('trackers are blocked by default', async () => {
 });
 
 test('waitForSelector waits for late content', async () => {
-  const browser = new Browser();
+  const browser = new Browser({ allowPrivateHosts: true });
   const page = await browser.fetch(base + '/');
   // Simulate a late DOM write arriving after "load".
   setTimeout(() => {
@@ -114,7 +114,7 @@ test('waitForSelector waits for late content', async () => {
 });
 
 test('screenshots are refused with guidance (no pixel engine, by design)', async () => {
-  const browser = new Browser();
+  const browser = new Browser({ allowPrivateHosts: true });
   const page = await browser.fetch(base + '/');
   assert.throws(() => page.screenshot(), /no pixel engine/);
   await browser.close();
@@ -129,7 +129,7 @@ test('htmlToMarkdown converts headings, lists, links, tables', () => {
 });
 
 test('CDP server: /json/version, HTTP API, and WebSocket Page/Runtime', async () => {
-  const cdp = createCdpServer({ port: 0, host: '127.0.0.1' });
+  const cdp = createCdpServer({ port: 0, host: '127.0.0.1', browserOptions: { allowPrivateHosts: true } });
   const info = await cdp.listen(0, '127.0.0.1');
   try {
     const version = await (await fetch(`${info.url}/json/version`)).json();
@@ -168,7 +168,7 @@ test('CDP server: /json/version, HTTP API, and WebSocket Page/Runtime', async ()
 });
 
 test('MCP handler: initialize, tools/list, navigate + markdown + evaluate + close', async () => {
-  const mcp = createMcpHandler();
+  const mcp = createMcpHandler({ allowPrivateHosts: true });
   try {
     const init = await mcp.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
     assert.equal(init.result.serverInfo.name, 'nomad');
